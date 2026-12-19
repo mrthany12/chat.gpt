@@ -41,6 +41,7 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	backup.m_eflags = m_player->m_iEFlags();
 	backup.m_duck = m_player->m_flDuckAmount();
 	backup.m_body = m_player->m_flLowerBodyYawTarget();
+	backup.m_eye_angles = m_player->m_angEyeAngles();
 	m_player->GetAnimLayers(backup.m_layers);
 
 	// is player a bot?
@@ -211,6 +212,7 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	m_player->m_iEFlags() = backup.m_eflags;
 	m_player->m_flDuckAmount() = backup.m_duck;
 	m_player->m_flLowerBodyYawTarget() = backup.m_body;
+	m_player->m_angEyeAngles() = backup.m_eye_angles;
 	m_player->SetAbsOrigin(backup.m_abs_origin);
 	m_player->SetAnimLayers(backup.m_layers);
 
