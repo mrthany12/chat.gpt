@@ -330,15 +330,17 @@ void Visuals::DrawResolverDebug( ) {
 		const int candidate = current->m_resolver_candidate;
 		unsigned int hits = 0;
 		unsigned int misses = 0;
+		unsigned int ambiguous = 0;
 		if (candidate >= 0 && candidate < RESOLVER_CANDIDATE_COUNT) {
 			hits = data.m_stand_stats[candidate].m_hits;
 			misses = data.m_stand_stats[candidate].m_misses;
+			ambiguous = data.m_stand_stats[candidate].m_ambiguous;
 		}
 
 		lines.push_back({
-			tfm::format(XOR("  resolved P %.1f Y %.1f | mode %d | candidate %d | %uH/%uM"),
+			tfm::format(XOR("  resolved P %.1f Y %.1f | mode %d | candidate %d | %uH/%uM/%uA"),
 				current->m_eye_angles.x, current->m_eye_angles.y,
-				(int)current->m_mode, candidate, hits, misses),
+				(int)current->m_mode, candidate, hits, misses, ambiguous),
 			{ 255, 205, 130, 255 }
 		});
 
