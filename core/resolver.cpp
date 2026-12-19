@@ -3,8 +3,10 @@
 
 namespace resolver_debug {
 	void Log(const std::string& message) {
-		if (!g_menu.main.aimbot.resolver_file_log.get())
+		if (!g_menu.main.aimbot.resolver_file_log.get()) {
+			session_open = false;
 			return;
+		}
 
 		static bool session_open = false;
 		static bool warned = false;
@@ -358,7 +360,7 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 	record->m_mode = Modes::RESOLVE_STAND2;
 
 	if (g_menu.main.aimbot.adaptive_resolver.get()
-		&& record->m_has_angle_history && data->m_records.size() >= 3) {
+		&& record->m_has_angle_history && data->m_records.size() >= 2) {
 		LagRecord* previous = data->m_records[1].get();
 		const bool previous_valid = previous && !previous->dormant()
 			&& previous->m_player == data->m_player;
