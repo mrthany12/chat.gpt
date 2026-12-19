@@ -2,6 +2,22 @@
 
 Movement g_movement{ };
 
+void Movement::Reset( ) {
+	m_speed = m_ideal = m_ideal2 = 0.f;
+	m_mins = vec3_t{ };
+	m_maxs = vec3_t{ };
+	m_origin = vec3_t{ };
+
+	// Clear state that can carry a movement direction into the next round.
+	m_switch_value = 1.f;
+	m_strafe_index = 0;
+	m_old_yaw = g_cl.m_view_angles.y;
+	m_circle_yaw = g_cl.m_view_angles.y;
+
+	// AutoPeek sets this after a shot and keeps it latched until the bind is released.
+	m_invert = false;
+}
+
 void Movement::JumpRelated( ) {
 	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_NOCLIP )
 		return;
