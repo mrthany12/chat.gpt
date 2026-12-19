@@ -15,6 +15,7 @@ public:
 	bool   m_invert;
 
 public:
+	void Reset( );
 	void JumpRelated( );
 	void Strafe( );
 	void DoPrespeed( );
