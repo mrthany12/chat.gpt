@@ -390,18 +390,23 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				ambiguous = m_stand_stats[candidate].m_ambiguous;
 			}
 
-			resolver_debug::Log(tfm::format(
-				"ANGLE idx=%d name=%s server_tick=%d sim_tick=%d sim_delta=%d "
-				"raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f eye_delta=%.2f lby_delta=%.2f "
-				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
-				"candidate_H/M/A=%u/%u/%u",
-				player->index(), enemy_name, current->m_tick, current->m_sim_tick,
-				current->m_sim_tick_delta,
-				current->m_network_eye_angles.x, current->m_network_eye_angles.y,
-				current->m_network_body, current->m_eye_yaw_delta, current->m_lby_delta,
-				current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
-				candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous
-			));
+			const std::string angle_log =
+				tfm::format(
+					"ANGLE idx=%d name=%s server_tick=%d sim_tick=%d sim_delta=%d "
+					"raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f eye_delta=%.2f lby_delta=%.2f ",
+					player->index(), enemy_name, current->m_tick, current->m_sim_tick,
+					current->m_sim_tick_delta,
+					current->m_network_eye_angles.x, current->m_network_eye_angles.y,
+					current->m_network_body, current->m_eye_yaw_delta, current->m_lby_delta
+				) +
+				tfm::format(
+					"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
+					"candidate_H/M/A=%u/%u/%u",
+					current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
+					candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous
+				);
+
+			resolver_debug::Log(angle_log);
 		}
 
 		// Pair the received network angles with the exact angles used to build this record.
