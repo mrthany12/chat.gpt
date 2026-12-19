@@ -254,6 +254,8 @@ void AimPlayer::OnNetUpdate(Player* player) {
 	// update player ptr if required.
 	// reset player if changed.
 	if (m_player != player) {
+		if (m_player)
+			ClearSpottedFootYaw();
 		m_records.clear();
 		ResetResolverStats();
 		m_stand_index = 0;
@@ -267,6 +269,7 @@ void AimPlayer::OnNetUpdate(Player* player) {
 	// Reset per-life outcome learning before comparing any records from a new spawn.
 	if (m_spawn != player->m_flSpawnTime()) {
 		// Do not carry angle history or movement state across a respawn.
+		ClearSpottedFootYaw();
 		m_records.clear();
 		m_walk_record.m_sim_time = 0.f;
 		ResetResolverStats();
@@ -453,6 +456,7 @@ void AimPlayer::OnNetUpdate(Player* player) {
 
 void AimPlayer::OnRoundStart(Player* player) {
 	m_player = player;
+	ClearSpottedFootYaw();
 	m_walk_record = LagRecord{ };
 	m_shots = 0;
 	m_missed_shots = 0;
