@@ -374,7 +374,10 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 				away,                                // 4: away
 				away + 180.f,                        // 5: away + 180
 				away + 110.f,                        // 6: away + 110
-				away - 110.f                         // 7: away - 110
+				away - 110.f,                         // 7: away - 110
+				record->m_has_spotted_foot_yaw
+					? record->m_spotted_foot_yaw
+					: record->m_network_eye_angles.y // 8: fresh server-reported foot yaw
 			};
 
 			unsigned int total_attempts = 0;
@@ -397,6 +400,13 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 					std::log((float)total_attempts + 2.f) / (float)(attempts + 1));
 				float evidence = 0.f;
 
+				// Candidate 8 is unavailable unless a recent spotted-entity message
+				// supplied a server-reported absolute/foot yaw for this enemy.
+				if (candidate == 8 && !record->m_has_spotted_foot_yaw) {
+					candidate_scores[candidate] = -1000000.f;
+					continue;
+				}
+
 				// Recent, well-spaced observations influence the prior.
 				if (record->m_sim_tick_delta > 0 && record->m_sim_tick_delta <= 16) {
 					if (candidate == 0 && std::fabs(record->m_lby_delta) >= 35.f)
@@ -412,6 +422,11 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 					if (candidate == 1 && std::fabs(record->m_lby_delta) < 15.f)
 						evidence += 0.10f;
 				}
+
+				// A fresh spotted yaw is an independent server observation, not an
+				// eye-angle netvar. Give it a meaningful but non-absolute prior.
+				if (candidate == 8 && record->m_has_spotted_foot_yaw)
+					evidence += 0.40f;
 
 				// Deterministic tie-break keeps exploration reproducible.
 				const int rotation = data->m_stand_index2 % RESOLVER_CANDIDATE_COUNT;
