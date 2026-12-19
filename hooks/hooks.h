@@ -17,6 +17,7 @@ public:
 	using LevelInitPreEntity_t         = void( __thiscall* )( void*, const char* );
 	using IN_KeyEvent_t                = int( __thiscall* )( void*, int, int, const char* );
 	using FrameStageNotify_t           = void( __thiscall* )( void*, Stage_t );
+	using DispatchUserMessage_t       = bool( __thiscall* )( void*, int, int32_t, int, const void* );
 	using UpdateClientSideAnimation_t  = void( __thiscall* )( void* );
     using GetActiveWeapon_t            = Weapon*( __thiscall * )( void* );
 	using DoExtraBoneProcessing_t      = void( __thiscall* )( void*, int, int, int, int, int, int );
@@ -65,6 +66,7 @@ public:
 	//int                      IN_KeyEvent( int event, int key, const char* bind );
 	void                     LevelInitPreEntity( const char* map );
 	void                     FrameStageNotify( Stage_t stage );
+	bool                     DispatchUserMessage( int msg_type, int32_t flags, int size, const void* msg );
 	void                     UpdateClientSideAnimation( );
     Weapon*                  GetActiveWeapon( );
 	bool                     InPrediction( );
@@ -133,6 +135,7 @@ public:
 	UpdateClientSideAnimation_t m_UpdateClientSideAnimation;
     GetActiveWeapon_t           m_GetActiveWeapon;
 	BuildTransformations_t      m_BuildTransformations;
+	DispatchUserMessage_t       m_DispatchUserMessage;
 
 	// netvar proxies.
 	RecvVarProxy_t m_Pitch_original;
