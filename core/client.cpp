@@ -135,6 +135,7 @@ void Client::StartMove(CUserCmd* cmd) {
 	m_latency = g_csgo.m_net->GetLatency(INetChannel::FLOW_OUTGOING);
 	math::clamp(m_latency, 0.f, 1.f);
 	m_latency_ticks = game::TIME_TO_TICKS(m_latency);
+	g_shots.Update();
 	m_server_tick = g_csgo.m_cl->m_server_tick;
 	m_arrival_tick = m_server_tick + m_latency_ticks;
 
