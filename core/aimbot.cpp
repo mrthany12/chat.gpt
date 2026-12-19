@@ -229,7 +229,8 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		|| g_menu.main.aimbot.correct.get()
 		|| g_menu.main.aimbot.adaptive_resolver.get()
 		|| g_menu.main.aimbot.resolver_debug.get()
-		|| g_menu.main.aimbot.resolver_overlay.get();
+		|| g_menu.main.aimbot.resolver_overlay.get()
+		|| g_menu.main.aimbot.resolver_file_log.get();
 
 	bool reset = (!angle_history_enabled || player->m_lifeState() == LIFE_DEAD || !player->enemy(g_cl.m_local));
 	bool disable = (!reset && !g_cl.m_processing);
@@ -373,6 +374,35 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		// update animations on current record.
 		// call resolver.
 		UpdateAnimations(current);
+
+		// Write the received and resolved angle pair to resolver_debug.txt.
+		if (g_menu.main.aimbot.resolver_file_log.get()) {
+			player_info_t info{};
+			std::string enemy_name = "unknown";
+			if (g_csgo.m_engine->GetPlayerInfo(player->index(), &info))
+				enemy_name = std::string(info.m_name).substr(0, 24);
+
+			unsigned int hits = 0, misses = 0, ambiguous = 0;
+			const int candidate = current->m_resolver_candidate;
+			if (candidate >= 0 && candidate < RESOLVER_CANDIDATE_COUNT) {
+				hits = m_stand_stats[candidate].m_hits;
+				misses = m_stand_stats[candidate].m_misses;
+				ambiguous = m_stand_stats[candidate].m_ambiguous;
+			}
+
+			resolver_debug::Log(tfm::format(
+				"ANGLE idx=%d name=%s server_tick=%d sim_tick=%d sim_delta=%d "
+				"raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f eye_delta=%.2f lby_delta=%.2f "
+				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
+				"candidate_H/M/A=%u/%u/%u",
+				player->index(), enemy_name, current->m_tick, current->m_sim_tick,
+				current->m_sim_tick_delta,
+				current->m_network_eye_angles.x, current->m_network_eye_angles.y,
+				current->m_network_body, current->m_eye_yaw_delta, current->m_lby_delta,
+				current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
+				candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous
+			));
+		}
 
 		// Pair the received network angles with the exact angles used to build this record.
 		// The raw values are captured in LagRecord::store before ResolveAngles mutates m_eye_angles.
