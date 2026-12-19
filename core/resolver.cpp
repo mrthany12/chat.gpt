@@ -18,7 +18,7 @@ namespace resolver_debug {
 		std::ofstream file(path, std::ios::out | std::ios::app);
 		if (!file.is_open()) {
 			if (!warned) {
-				g_cl.print("resolver file log: could not open %s\\n", path.string().c_str());
+				g_cl.print("resolver file log: could not open %s\n", path.string().c_str());
 				warned = true;
 			}
 			return;
@@ -30,8 +30,8 @@ namespace resolver_debug {
 		localtime_s(&local_time, &now_time);
 
 		if (!session_open) {
-			file << "\\n===== Resolver log session =====\\n";
-			g_cl.print("resolver file log: %s\\n", path.string().c_str());
+			file << "\n===== Resolver log session =====\n";
+			g_cl.print("resolver file log: %s\n", path.string().c_str());
 			session_open = true;
 			warned = false;
 		}
@@ -40,7 +40,7 @@ namespace resolver_debug {
 			now.time_since_epoch()).count() % 1000;
 		file << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S")
 			<< '.' << std::setw(3) << std::setfill('0') << milliseconds
-			<< " | " << message << '\\n';
+			<< " | " << message << '\n';
 		file.flush();
 	}
 }
