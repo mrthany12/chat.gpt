@@ -93,6 +93,11 @@ public:
 	ang_t  m_network_eye_angles;
 	float  m_network_body;
 
+	// Snapshot of the latest fresh spotted-entity foot-yaw observation.
+	float  m_spotted_foot_yaw;
+	float  m_spotted_foot_yaw_age;
+	bool   m_has_spotted_foot_yaw;
+
 	// Per-simulation-update angle history features, populated by AimPlayer::OnNetUpdate.
 	int    m_sim_tick;
 	int    m_sim_tick_delta;
@@ -117,6 +122,9 @@ public:
 		m_shot{ false },
 		m_network_eye_angles{},
 		m_network_body{},
+		m_spotted_foot_yaw{},
+		m_spotted_foot_yaw_age{ -1.f },
+		m_has_spotted_foot_yaw{ false },
 		m_sim_tick{},
 		m_sim_tick_delta{},
 		m_eye_yaw_delta{},
