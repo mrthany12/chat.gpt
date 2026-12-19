@@ -330,22 +330,23 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 				away - 110.f                         // 7: away - 110
 			};
 
-			unsigned int total_feedback = 0;
+			unsigned int total_attempts = 0;
 			for (const auto& stats : data->m_stand_stats)
-				total_feedback += stats.m_hits + stats.m_misses;
+				total_attempts += stats.m_hits + stats.m_misses + stats.m_ambiguous;
 
 			int best_candidate = data->m_stand_index2 % RESOLVER_CANDIDATE_COUNT;
 			float best_score = -std::numeric_limits<float>::max();
 
 			for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
 				const ResolverCandidateStats& stats = data->m_stand_stats[candidate];
-				const unsigned int samples = stats.m_hits + stats.m_misses;
+				const unsigned int confirmed = stats.m_hits + stats.m_misses;
+				const unsigned int attempts = confirmed + stats.m_ambiguous;
 
-				// Laplace-smoothed hit rate plus a bounded exploration term.
-				// A single early result therefore cannot lock the resolver permanently.
-				const float hit_rate = (float)(stats.m_hits + 1) / (float)(samples + 2);
+				// Only confirmed hits/misses affect estimated hit rate. Ambiguous
+				// impact rays reduce repeat selection and encourage trying other candidates.
+				const float hit_rate = (float)(stats.m_hits + 1) / (float)(confirmed + 2);
 				const float explore = 0.35f * std::sqrt(
-					std::log((float)total_feedback + 2.f) / (float)(samples + 1));
+					std::log((float)total_attempts + 2.f) / (float)(attempts + 1));
 				float evidence = 0.f;
 
 				// Recent, well-spaced observations influence the prior.
@@ -383,13 +384,14 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 			if (g_menu.main.aimbot.resolver_debug.get()) {
 				const ResolverCandidateStats& stats = data->m_stand_stats[best_candidate];
 				g_cl.print(
-					"resolver-adaptive idx=%d candidate=%d yaw=%.2f hits=%u misses=%u samples=%u score=%.3f "
+					"resolver-adaptive idx=%d candidate=%d yaw=%.2f hits=%u misses=%u ambiguous=%u confirmed=%u score=%.3f "
 					"eye_delta=%.2f lby_delta=%.2f sim_delta=%d\n",
 					data->m_player ? data->m_player->index() : 0,
 					best_candidate,
 					record->m_eye_angles.y,
 					stats.m_hits,
 					stats.m_misses,
+					stats.m_ambiguous,
 					stats.m_hits + stats.m_misses,
 					best_score,
 					record->m_eye_yaw_delta,
