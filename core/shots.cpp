@@ -107,6 +107,7 @@ void Shots::OnImpact( IGameEvent *evt ) {
 
 	// this shot was matched.
 	shot->m_matched = true;
+	shot->m_impact_time = time;
 
 	// create new impact instance that we can match with a player hurt.
 	ImpactRecord impact;
@@ -208,6 +209,33 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	backup.restore( target );
 }
 
+void Shots::Update() {
+	if (!g_cl.m_local)
+		return;
+
+	const float now = game::TICKS_TO_TIME(g_cl.m_local->m_nTickBase());
+	for (auto& shot : m_shots) {
+		if (!shot.m_matched || !shot.m_target || shot.m_resolver_hit_recorded || shot.m_miss_logged)
+			continue;
+
+		// Wait briefly for player_hurt, which can arrive after bullet_impact.
+		if (now - shot.m_impact_time < 0.25f)
+			continue;
+
+		shot.m_miss_logged = true;
+		player_info_t info{};
+		std::string name = tfm::format("player %d", shot.m_target->index());
+		if (g_csgo.m_engine->GetPlayerInfo(shot.m_target->index(), &info))
+			name = std::string(info.m_name).substr(0, 24);
+
+		g_cl.print("MISS %s (no player_hurt received; candidate=%d)\\n",
+			name.c_str(), shot.m_resolver_candidate);
+		resolver_debug::Log(tfm::format(
+			"SHOT_MISS_UNCONFIRMED target=%d candidate=%d delay=%.2f",
+			shot.m_target->index(), shot.m_resolver_candidate, now - shot.m_impact_time
+		));
+	}
+}
 void Shots::OnHurt( IGameEvent *evt ) {
 	int         attacker, victim, group, hp;
 	float       damage;
