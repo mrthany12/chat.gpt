@@ -173,17 +173,21 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// intersect our historical matrix with the path the shot took.
 	g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), MASK_SHOT, target, &trace );
 
-	// Any fired shot with an impact and no matching player_hurt is logged as a miss.
-	// Record whether the ray intersected the stored pose as diagnostic context only.
+	// An impact without player_hurt is not proof of a resolver miss. It may be
+	// spread, a wall, or event ordering. Count it as ambiguous so exploration can
+	// move to another candidate without poisoning the confirmed hit-rate.
 	const bool pose_intersected = trace.m_entity && trace.m_entity->IsPlayer() && trace.m_entity == target;
-	g_cl.print("MISS target=%d candidate=%d mode=%d pose_intersected=%d\n", target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode, pose_intersected ? 1 : 0);
-	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_miss_recorded) {
-		data->RecordResolverMiss(shot->m_resolver_candidate);
-		shot->m_resolver_miss_recorded = true;
+	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_ambiguous_recorded
+		&& !shot->m_resolver_hit_recorded) {
+		data->RecordResolverAmbiguous(shot->m_resolver_candidate);
+		shot->m_resolver_ambiguous_recorded = true;
 	}
 
+	g_cl.print("SHOT IMPACT target=%d candidate=%d pose_intersected=%d (awaiting hurt confirmation)\n",
+		target->index(), shot->m_resolver_candidate, pose_intersected ? 1 : 0);
+
 	resolver_debug::Log(tfm::format(
-		"SHOT_MISS target=%d candidate=%d mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
+		"SHOT_PENDING target=%d candidate=%d mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
 		target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
 		pose_intersected ? 1 : 0, shot->m_record->m_network_eye_angles.y,
 		shot->m_record->m_eye_angles.y, pos.x, pos.y, pos.z
