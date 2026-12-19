@@ -66,9 +66,11 @@ The standing resolver ranks eight angle candidates using received history (eye-y
 deltas and simulation spacing) plus per-enemy shot feedback. It uses a smoothed hit
 rate and a bounded exploration term, so one early result cannot permanently lock a
 candidate. The selected candidate is copied into the shot record at fire time.
-Classified resolver misses update its miss count; matching `player_hurt` events
-confirm hits and reverse any provisional miss for that same shot. Spread-classified
-and unattributed outcomes do not train candidate scores.
+An impact ray that does not intersect the stored client pose is treated as ambiguous,
+not automatically labelled as spread: a resolver-pose mismatch, record timing, aimpoint,
+or spread can all explain it. Ambiguous results rotate the standing candidate and reduce
+repeat exploration without being counted as confirmed resolver misses. Matching
+`player_hurt` events confirm hits and reverse a provisional miss for that same shot.
 
 The Aimbot tab now exposes three saved options:
 - `adaptive resolver`: enables the log-driven standing candidate selector.
@@ -76,8 +78,13 @@ The Aimbot tab now exposes three saved options:
 - `show angle history panel`: displays a live on-screen panel with the latest three
   received pitch/yaw/LBY samples per active enemy, their deltas, and the current
   client-side resolved angles/candidate feedback.
+- `resolver file log (txt)`: appends timestamped raw/resolved angle samples, all eight
+  candidate yaw scores and hit/miss/ambiguous counts, plus shot outcome classifications
+  to `resolver_debug.txt` in the game's current working directory. The full path is
+  printed to the console when the log first opens.
 
-The panel distinguishes raw received angles from resolver-mutated animation angles.
+The panel and file log distinguish received network angles from resolver-mutated
+animation angles.
 Moving and airborne resolver paths retain their existing handling.
 
 ## Changelog & Modernization Notes
