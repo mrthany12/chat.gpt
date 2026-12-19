@@ -32,6 +32,7 @@ public:
 	Checkbox	  adaptive_resolver;
 	Checkbox	  resolver_debug;
 	Checkbox	  resolver_overlay;
+	Checkbox      resolver_file_log;
 	MultiDropdown baim1;
 	MultiDropdown baim2;
 	Slider        baim_hp;
@@ -132,6 +133,9 @@ public:
 
 		resolver_overlay.setup(XOR("show angle history panel"), XOR("resolver_overlay"));
 		RegisterElement(&resolver_overlay, 1);
+
+		resolver_file_log.setup(XOR("resolver file log (txt)"), XOR("resolver_file_log"));
+		RegisterElement(&resolver_file_log, 1);
 
 		baim1.setup(XOR("prefer body aim"), XOR("baim1"), { XOR("always"), XOR("lethal"), XOR("lethal x2"), XOR("fake"), XOR("in air") });
 		RegisterElement(&baim1, 1);
