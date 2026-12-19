@@ -72,7 +72,7 @@ or spread can all explain it. Ambiguous results rotate the standing candidate an
 repeat exploration without being counted as confirmed resolver misses. Matching
 `player_hurt` events confirm hits and reverse a provisional miss for that same shot.
 
-The Aimbot tab now exposes three saved options:
+The Aimbot tab now exposes four saved options:
 - `adaptive resolver`: enables the log-driven standing candidate selector.
 - `resolver debug (console)`: prints angle-history and candidate-selection diagnostics.
 - `show angle history panel`: displays a live on-screen panel with the latest three
