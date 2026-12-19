@@ -349,6 +349,12 @@ void Shots::OnHurt( IGameEvent *evt ) {
 
 		data->RecordResolverHit(resolved_shot->m_resolver_candidate);
 		resolved_shot->m_resolver_hit_recorded = true;
+		resolver_debug::Log(tfm::format(
+			"SHOT_HIT target=%d candidate=%d hitgroup=%d damage=%.1f raw_yaw=%.2f resolved_yaw=%.2f",
+			target->index(), resolved_shot->m_resolver_candidate, group, damage,
+			resolved_shot->m_record ? resolved_shot->m_record->m_network_eye_angles.y : 0.f,
+			resolved_shot->m_record ? resolved_shot->m_record->m_eye_angles.y : 0.f
+		));
 	}
 
 	// we hit, reset missed shots counter.
