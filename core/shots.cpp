@@ -140,8 +140,8 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	if ( !data )
 		return;
 
-	// this record was deleted already.
-	if ( !shot->m_record->m_bones )
+	// The historical record may no longer be available.
+	if ( !shot->m_record || !shot->m_record->m_bones )
 		return;
 
 	// we are going to alter this player.
@@ -169,19 +169,39 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// intersect our historical matrix with the path the shot took.
 	g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), MASK_SHOT, target, &trace );
 
-	// we did not hit jackshit, or someone else.
-	if ( !trace.m_entity || !trace.m_entity->IsPlayer( ) || trace.m_entity != target )
-		g_notify.add( XOR( "shot missed due to spread\n" ) );
+	// Missing the stored client pose does not prove that spread caused the miss.
+	// The resolver pose, aimpoint, record timing, or spread can all explain this trace.
+	if ( !trace.m_entity || !trace.m_entity->IsPlayer( ) || trace.m_entity != target ) {
+		if (shot->m_resolver_candidate >= 0)
+			data->RecordResolverAmbiguous(shot->m_resolver_candidate);
 
-	// we should have 100% hit this player..
-	// this is a miss due to wrong angles.
+		// Rotate to another candidate after an ambiguous standing attempt.
+		if (shot->m_record->m_mode == Resolver::Modes::RESOLVE_STAND2)
+			++data->m_stand_index2;
+
+		g_notify.add(XOR("shot result ambiguous (resolver pose / spread)\n"));
+		resolver_debug::Log(tfm::format(
+			"SHOT_AMBIGUOUS target=%d candidate=%d mode=%d raw_yaw=%.2f resolved_yaw=%.2f "
+			"impact=(%.1f,%.1f,%.1f)",
+			target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
+			shot->m_record->m_network_eye_angles.y, shot->m_record->m_eye_angles.y,
+			pos.x, pos.y, pos.z
+		));
+	}
+
+	// The impact ray intersects the stored resolved pose, but no matching hurt
+	// event confirmed damage. Keep this as a provisional resolver miss.
 	else if ( trace.m_entity == target ) {
-		// The impact ray intersects our stored resolved hitbox, but the server
-		// did not report damage. Count this as a provisional resolver miss.
 		if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_miss_recorded) {
 			data->RecordResolverMiss(shot->m_resolver_candidate);
 			shot->m_resolver_miss_recorded = true;
 		}
+
+		resolver_debug::Log(tfm::format(
+			"SHOT_POSE_INTERSECTED target=%d candidate=%d mode=%d resolved_yaw=%.2f",
+			target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
+			shot->m_record->m_eye_angles.y
+		));
 
 		size_t mode = shot->m_record->m_mode;
 
