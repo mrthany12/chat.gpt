@@ -12,6 +12,7 @@ struct AnimationBackup_t {
 	vec3_t           m_velocity, m_abs_velocity;
 	int              m_flags, m_eflags;
 	float            m_duck, m_body;
+	ang_t            m_eye_angles;
 	C_AnimationLayer m_layers[ 13 ];
 };
 
