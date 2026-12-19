@@ -470,29 +470,37 @@ void Client::UpdateInformation() {
 }
 
 void Client::print(const std::string text, ...) {
-	va_list     list;
-	int         size;
+	va_list list;
+	va_list size_list;
+	int size;
 	std::string buf;
 
 	if (text.empty())
 		return;
 
 	va_start(list, text);
+	va_copy(size_list, list);
 
-	// count needed size.
-	size = std::vsnprintf(0, 0, text.c_str(), list);
+	// Count the required size using a copy; formatting consumes a va_list.
+	size = std::vsnprintf(nullptr, 0, text.c_str(), size_list);
+	va_end(size_list);
 
-	// allocate.
-	buf.resize(size);
+	if (size < 0) {
+		va_end(list);
+		return;
+	}
 
-	// print to buffer.
-	std::vsnprintf(buf.data(), size + 1, text.c_str(), list);
+	// Allocate room for the formatted text and its null terminator.
+	buf.resize(static_cast<size_t>(size) + 1);
 
+	// Format once using the original argument list.
+	std::vsnprintf(buf.data(), buf.size(), text.c_str(), list);
 	va_end(list);
+	buf.resize(static_cast<size_t>(size));
 
-	// print to console.
+	// Print to console. Keep the formatted message as data, not a format string.
 	g_csgo.m_cvar->ConsoleColorPrintf(colors::burgundy, XOR("[supremacy] "));
-	g_csgo.m_cvar->ConsoleColorPrintf(colors::white, buf.c_str());
+	g_csgo.m_cvar->ConsoleColorPrintf(colors::white, "%s", buf.c_str());
 }
 
 bool Client::CanFireWeapon() {
