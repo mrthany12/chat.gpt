@@ -329,7 +329,7 @@ bool Movement::WillCollide( float time, float change ) {
 
 void Movement::FixMove( CUserCmd *cmd, const ang_t &wish_angles ) {
 	vec3_t  move, dir;
-	float   delta, len;
+	float   delta, len, pitch, wish_pitch;
 	ang_t   move_angle;
 
 	// roll nospread fix.
@@ -365,8 +365,14 @@ void Movement::FixMove( CUserCmd *cmd, const ang_t &wish_angles ) {
 
 	// fix ladder and noclip.
 	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_LADDER ) {
-		// invert directon for up and down.
-		if( cmd->m_view_angles.x >= 45.f && wish_angles.x < 45.f && std::abs( delta ) <= 65.f )
+		// Normalize pitch first: anti-aim values such as 720 and -720 are level pitch.
+		pitch = cmd->m_view_angles.x;
+		wish_pitch = wish_angles.x;
+		math::NormalizeAngle( pitch );
+		math::NormalizeAngle( wish_pitch );
+
+		// invert direction only when the normalized pitch actually crosses the ladder threshold.
+		if( pitch >= 45.f && wish_pitch < 45.f && std::abs( delta ) <= 65.f )
 			dir.x = -dir.x;
 
 		// write to movement.
@@ -389,8 +395,10 @@ void Movement::FixMove( CUserCmd *cmd, const ang_t &wish_angles ) {
 
 	// we are moving normally.
 	else {
-		// we must do this for pitch angles that are out of bounds.
-		if( cmd->m_view_angles.x < -90.f || cmd->m_view_angles.x > 90.f )
+		// Check the normalized pitch so multi-turn anti-aim values (e.g. +/-720) do not invert W/S.
+		pitch = cmd->m_view_angles.x;
+		math::NormalizeAngle( pitch );
+		if( pitch < -90.f || pitch > 90.f )
 			dir.x = -dir.x;
 
 		// set move.
