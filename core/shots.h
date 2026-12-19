@@ -3,7 +3,7 @@
 class ShotRecord {
 public:
 	__forceinline ShotRecord( ) : m_target{}, m_record{}, m_time{}, m_lat{}, m_damage{}, m_pos{},
-		m_matched{}, m_resolver_candidate{ -1 }, m_resolver_miss_recorded{ false },
+		m_matched{}, m_impact_time{}, m_miss_logged{ false }, m_resolver_candidate{ -1 }, m_resolver_miss_recorded{ false },
 		m_resolver_ambiguous_recorded{ false }, m_resolver_hit_recorded{ false } {}
 
 public:
@@ -12,6 +12,8 @@ public:
 	float      m_time, m_lat, m_damage;
 	vec3_t     m_pos;
 	bool       m_matched;
+	float      m_impact_time;
+	bool       m_miss_logged;
 
 	// Snapshot resolver attribution at fire time; do not read a later mutable record state.
 	int        m_resolver_candidate;
@@ -68,6 +70,7 @@ public:
 	void OnShotFire( Player* target, float damage, int bullets, LagRecord* record );
 	void OnImpact( IGameEvent* evt );
 	void OnHurt( IGameEvent* evt );
+	void Update();
 
 public:
 	std::deque< ShotRecord >          m_shots;
