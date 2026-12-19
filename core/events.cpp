@@ -6,6 +6,11 @@ void events::round_start( IGameEvent* evt ) {
 	// new round has started. no longer round end.
 	g_cl.m_round_end = false;
 
+	// Clear movement state carried over from the previous round.
+	g_movement.Reset( );
+	g_cl.m_old_shot = false;
+	g_cl.m_shot = false;
+
 	// fix fix?
 	g_cl.m_body_pred = g_csgo.m_globals->m_curtime;
 
