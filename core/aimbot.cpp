@@ -413,9 +413,11 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				) +
 				tfm::format(
 					"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
-					"candidate_H/M/A=%u/%u/%u",
+					"candidate_H/M/A=%u/%u/%u foot_yaw=%.2f foot_age=%.2f",
 					current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
-					candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous
+					candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous,
+					current->m_has_spotted_foot_yaw ? current->m_spotted_foot_yaw : 0.f,
+					current->m_spotted_foot_yaw_age
 				);
 
 			resolver_debug::Log(angle_log);
