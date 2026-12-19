@@ -329,6 +329,18 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		// mark as non dormant.
 		current->m_dormant = false;
 
+		// Snapshot only fresh server-reported foot-yaw observations. This data is
+		// independent from the eye-angle/LBY netvars and arrives less frequently.
+		if (m_has_spotted_foot_yaw && g_csgo.m_globals) {
+			current->m_spotted_foot_yaw_age = g_csgo.m_globals->m_curtime - m_spotted_foot_yaw_time;
+			current->m_has_spotted_foot_yaw =
+				current->m_spotted_foot_yaw_age >= 0.f &&
+				current->m_spotted_foot_yaw_age <= RESOLVER_SPOTTED_FOOTYAW_MAX_AGE;
+			if (current->m_has_spotted_foot_yaw)
+				current->m_spotted_foot_yaw = m_spotted_foot_yaw;
+		}
+
+
 		// Derive history from the previous network sample. m_records is already a
 		// bounded per-player history (256 records), so do not allocate a second ring.
 		if (m_records.size() > 1) {
