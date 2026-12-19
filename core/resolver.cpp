@@ -3,13 +3,13 @@
 
 namespace resolver_debug {
 	void Log(const std::string& message) {
+		static bool session_open = false;
+		static bool warned = false;
+
 		if (!g_menu.main.aimbot.resolver_file_log.get()) {
 			session_open = false;
 			return;
 		}
-
-		static bool session_open = false;
-		static bool warned = false;
 
 		std::error_code ec;
 		const std::filesystem::path directory = std::filesystem::current_path(ec);
