@@ -131,7 +131,7 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	if (shot->m_resolver_hit_recorded)
 		return;
 
-	// not in nospread mode, see if the shot missed due to spread.
+	// Compare the impact ray against the stored pose; a miss may remain ambiguous.
 	Player *target = shot->m_target;
 	if ( !target )
 		return;
