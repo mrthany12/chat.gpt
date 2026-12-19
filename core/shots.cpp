@@ -228,7 +228,7 @@ void Shots::Update() {
 		if (g_csgo.m_engine->GetPlayerInfo(shot.m_target->index(), &info))
 			name = std::string(info.m_name).substr(0, 24);
 
-		g_cl.print("MISS %s (no player_hurt received; candidate=%d)\\n",
+		g_cl.print("MISS %s (no player_hurt received; candidate=%d)\n",
 			name.c_str(), shot.m_resolver_candidate);
 		resolver_debug::Log(tfm::format(
 			"SHOT_MISS_UNCONFIRMED target=%d candidate=%d delay=%.2f",
