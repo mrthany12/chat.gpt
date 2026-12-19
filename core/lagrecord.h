@@ -201,13 +201,14 @@ public:
 		// save networked animlayers.
 		player->GetAnimLayers( m_layers );
 
-		// normalize eye angles.
-		m_eye_angles.normalize( );
-		math::clamp( m_eye_angles.x, -90.f, 90.f );
-
-		// Snapshot normalized network values before resolver logic mutates the working fields.
+		// Preserve the exact received netvar values for diagnostics and history.
+		// Keep normalized/clamped values in m_eye_angles for animation and resolver use.
 		m_network_eye_angles = m_eye_angles;
 		m_network_body       = m_body;
+
+		// normalize working eye angles.
+		m_eye_angles.normalize( );
+		math::clamp( m_eye_angles.x, -90.f, 90.f );
 
 		// get lag.
 		m_lag = game::TIME_TO_TICKS( m_sim_time - m_old_sim_time );
