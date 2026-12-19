@@ -176,6 +176,7 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// Any fired shot with an impact and no matching player_hurt is logged as a miss.
 	// Record whether the ray intersected the stored pose as diagnostic context only.
 	const bool pose_intersected = trace.m_entity && trace.m_entity->IsPlayer() && trace.m_entity == target;
+	g_cl.print("MISS target=%d candidate=%d mode=%d pose_intersected=%d\n", target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode, pose_intersected ? 1 : 0);
 	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_miss_recorded) {
 		data->RecordResolverMiss(shot->m_resolver_candidate);
 		shot->m_resolver_miss_recorded = true;
@@ -249,6 +250,9 @@ void Shots::OnHurt( IGameEvent *evt ) {
 
 	// get remaining hp.
 	hp = evt->m_keys->FindKey( HASH( "health" ) )->GetInt( );
+
+	// Always show confirmed player_hurt events in the game console, even when no shot can be attributed.
+	g_cl.print("HIT %s for %.0f damage (%d hp left, hitgroup %d)\n", name.c_str(), damage, hp, group);
 
 	// hitmarker.
 	if ( g_menu.main.misc.hitmarker.get( ) ) {
