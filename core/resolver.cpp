@@ -1,4 +1,49 @@
 #include "includes.h"
+#include <ctime>
+
+namespace resolver_debug {
+	void Log(const std::string& message) {
+		if (!g_menu.main.aimbot.resolver_file_log.get())
+			return;
+
+		static bool session_open = false;
+		static bool warned = false;
+
+		std::error_code ec;
+		const std::filesystem::path directory = std::filesystem::current_path(ec);
+		if (ec)
+			return;
+
+		const std::filesystem::path path = directory / "resolver_debug.txt";
+		std::ofstream file(path, std::ios::out | std::ios::app);
+		if (!file.is_open()) {
+			if (!warned) {
+				g_cl.print("resolver file log: could not open %s\\n", path.string().c_str());
+				warned = true;
+			}
+			return;
+		}
+
+		const auto now = std::chrono::system_clock::now();
+		const std::time_t now_time = std::chrono::system_clock::to_time_t(now);
+		std::tm local_time{};
+		localtime_s(&local_time, &now_time);
+
+		if (!session_open) {
+			file << "\\n===== Resolver log session =====\\n";
+			g_cl.print("resolver file log: %s\\n", path.string().c_str());
+			session_open = true;
+			warned = false;
+		}
+
+		const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+			now.time_since_epoch()).count() % 1000;
+		file << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S")
+			<< '.' << std::setw(3) << std::setfill('0') << milliseconds
+			<< " | " << message << '\\n';
+		file.flush();
+	}
+}
 
 Resolver g_resolver{};
 
@@ -336,6 +381,7 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 
 			int best_candidate = data->m_stand_index2 % RESOLVER_CANDIDATE_COUNT;
 			float best_score = -std::numeric_limits<float>::max();
+			float candidate_scores[RESOLVER_CANDIDATE_COUNT]{};
 
 			for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
 				const ResolverCandidateStats& stats = data->m_stand_stats[candidate];
@@ -372,6 +418,7 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 				const float tie_break = (float)(RESOLVER_CANDIDATE_COUNT - tie_rank) * 0.0001f;
 
 				const float score = hit_rate + explore + evidence + tie_break;
+				candidate_scores[candidate] = score;
 				if (score > best_score) {
 					best_score = score;
 					best_candidate = candidate;
@@ -380,6 +427,20 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 
 			record->m_resolver_candidate = best_candidate;
 			record->m_eye_angles.y = candidates[best_candidate];
+
+			if (g_menu.main.aimbot.resolver_file_log.get()) {
+				std::ostringstream details;
+				details << "CANDIDATES idx=" << (data->m_player ? data->m_player->index() : 0)
+					<< " sim_tick=" << record->m_sim_tick << " picked=" << best_candidate;
+				for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
+					const ResolverCandidateStats& stats = data->m_stand_stats[candidate];
+					details << " | c" << candidate
+						<< " yaw=" << std::fixed << std::setprecision(1) << candidates[candidate]
+						<< " score=" << std::setprecision(3) << candidate_scores[candidate]
+						<< " H/M/A=" << stats.m_hits << "/" << stats.m_misses << "/" << stats.m_ambiguous;
+				}
+				resolver_debug::Log(details.str());
+			}
 
 			if (g_menu.main.aimbot.resolver_debug.get()) {
 				const ResolverCandidateStats& stats = data->m_stand_stats[best_candidate];
