@@ -37,6 +37,8 @@ constexpr int RESOLVER_CANDIDATE_COUNT = 8;
 struct ResolverCandidateStats {
 	unsigned int m_hits = 0;
 	unsigned int m_misses = 0;
+	// Ambiguous impact rays are counted for exploration, not as confirmed resolver misses.
+	unsigned int m_ambiguous = 0;
 };
 
 class AimPlayer {
@@ -80,6 +82,13 @@ public:
 			return;
 
 		++m_stand_stats[candidate].m_misses;
+	}
+
+	__forceinline void RecordResolverAmbiguous(int candidate) {
+		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
+			return;
+
+		++m_stand_stats[candidate].m_ambiguous;
 	}
 
 	__forceinline void UndoResolverMiss(int candidate) {
