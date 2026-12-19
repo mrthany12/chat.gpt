@@ -32,7 +32,8 @@ struct HitscanBox_t {
 };
 
 // Resolver candidate identifiers are persisted in LagRecord and ShotRecord.
-constexpr int RESOLVER_CANDIDATE_COUNT = 8;
+constexpr int RESOLVER_CANDIDATE_COUNT = 9;
+constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_AGE = 1.5f;
 
 struct ResolverCandidateStats {
 	unsigned int m_hits = 0;
@@ -66,6 +67,21 @@ public:
 	int m_stand_index;
 	int m_stand_index2;
 	int m_body_index;
+
+	// Periodic server-reported foot yaw from ProcessSpottedEntityUpdate.
+	float  m_spotted_foot_yaw = 0.f;
+	float  m_spotted_foot_yaw_time = 0.f;
+	int    m_spotted_foot_yaw_tick = 0;
+	vec3_t m_spotted_foot_yaw_origin{};
+	bool   m_has_spotted_foot_yaw = false;
+
+	__forceinline void ClearSpottedFootYaw() {
+		m_spotted_foot_yaw = 0.f;
+		m_spotted_foot_yaw_time = 0.f;
+		m_spotted_foot_yaw_tick = 0;
+		m_spotted_foot_yaw_origin = {};
+		m_has_spotted_foot_yaw = false;
+	}
 
 	// Outcome feedback is isolated per enemy and per candidate.
 	std::array< ResolverCandidateStats, RESOLVER_CANDIDATE_COUNT > m_stand_stats{};
@@ -142,6 +158,7 @@ public:
 		m_moved = false;
 		m_body = 0.f;
 		m_old_body = 0.f;
+		ClearSpottedFootYaw();
 		ResetResolverStats();
 
 		m_records.clear( );
