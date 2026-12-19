@@ -173,57 +173,31 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// intersect our historical matrix with the path the shot took.
 	g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), MASK_SHOT, target, &trace );
 
-	// Missing the stored client pose does not prove that spread caused the miss.
-	// The resolver pose, aimpoint, record timing, or spread can all explain this trace.
-	if ( !trace.m_entity || !trace.m_entity->IsPlayer( ) || trace.m_entity != target ) {
-		if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_ambiguous_recorded) {
-			data->RecordResolverAmbiguous(shot->m_resolver_candidate);
-			shot->m_resolver_ambiguous_recorded = true;
-		}
-
-		// Rotate to another candidate after an ambiguous standing attempt.
-		if (shot->m_record->m_mode == Resolver::Modes::RESOLVE_STAND2)
-			++data->m_stand_index2;
-
-		g_notify.add(XOR("shot result ambiguous (resolver pose / spread)\n"));
-		resolver_debug::Log(tfm::format(
-			"SHOT_AMBIGUOUS target=%d candidate=%d mode=%d raw_yaw=%.2f resolved_yaw=%.2f "
-			"impact=(%.1f,%.1f,%.1f)",
-			target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
-			shot->m_record->m_network_eye_angles.y, shot->m_record->m_eye_angles.y,
-			pos.x, pos.y, pos.z
-		));
+	// Any fired shot with an impact and no matching player_hurt is logged as a miss.
+	// Record whether the ray intersected the stored pose as diagnostic context only.
+	const bool pose_intersected = trace.m_entity && trace.m_entity->IsPlayer() && trace.m_entity == target;
+	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_miss_recorded) {
+		data->RecordResolverMiss(shot->m_resolver_candidate);
+		shot->m_resolver_miss_recorded = true;
 	}
 
-	// The impact ray intersects the stored resolved pose, but no matching hurt
-	// event confirmed damage. Keep this as a provisional resolver miss.
-	else if ( trace.m_entity == target ) {
-		if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_miss_recorded) {
-			data->RecordResolverMiss(shot->m_resolver_candidate);
-			shot->m_resolver_miss_recorded = true;
-		}
+	resolver_debug::Log(tfm::format(
+		"SHOT_MISS target=%d candidate=%d mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
+		target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
+		pose_intersected ? 1 : 0, shot->m_record->m_network_eye_angles.y,
+		shot->m_record->m_eye_angles.y, pos.x, pos.y, pos.z
+	));
 
-		resolver_debug::Log(tfm::format(
-			"SHOT_POSE_INTERSECTED target=%d candidate=%d mode=%d resolved_yaw=%.2f",
-			target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
-			shot->m_record->m_eye_angles.y
-		));
+	// Advance the legacy resolver sequence after every confirmed miss.
+	size_t mode = shot->m_record->m_mode;
+	if (mode == Resolver::Modes::RESOLVE_BODY)
+		++data->m_body_index;
+	else if (mode == Resolver::Modes::RESOLVE_STAND)
+		++data->m_stand_index;
+	else if (mode == Resolver::Modes::RESOLVE_STAND2)
+		++data->m_stand_index2;
 
-		size_t mode = shot->m_record->m_mode;
-
-		// if we miss a shot on body update.
-		// we can chose to stop shooting at them.
-		if ( mode == Resolver::Modes::RESOLVE_BODY )
-			++data->m_body_index;
-
-		else if ( mode == Resolver::Modes::RESOLVE_STAND )
-			++data->m_stand_index;
-
-		else if ( mode == Resolver::Modes::RESOLVE_STAND2 )
-			++data->m_stand_index2;
-
-		++data->m_missed_shots;
-	}
+	++data->m_missed_shots;
 
 	// restore player to his original state.
 	backup.restore( target );
