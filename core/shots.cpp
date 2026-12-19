@@ -127,6 +127,10 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	if ( g_menu.main.config.mode.get( ) == 1 )
 		return;
 
+	// A hurt event may arrive before this impact event; do not score that shot as a miss.
+	if (shot->m_resolver_hit_recorded)
+		return;
+
 	// not in nospread mode, see if the shot missed due to spread.
 	Player *target = shot->m_target;
 	if ( !target )
@@ -172,8 +176,10 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// Missing the stored client pose does not prove that spread caused the miss.
 	// The resolver pose, aimpoint, record timing, or spread can all explain this trace.
 	if ( !trace.m_entity || !trace.m_entity->IsPlayer( ) || trace.m_entity != target ) {
-		if (shot->m_resolver_candidate >= 0)
+		if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_ambiguous_recorded) {
 			data->RecordResolverAmbiguous(shot->m_resolver_candidate);
+			shot->m_resolver_ambiguous_recorded = true;
+		}
 
 		// Rotate to another candidate after an ambiguous standing attempt.
 		if (shot->m_record->m_mode == Resolver::Modes::RESOLVE_STAND2)
@@ -288,6 +294,48 @@ void Shots::OnHurt( IGameEvent *evt ) {
 	if ( group == HITGROUP_GENERIC )
 		return;
 
+	// Match the confirmed hurt directly against fired shots. This also works when
+	// player_hurt is delivered before bullet_impact and no ImpactRecord exists yet.
+	AimPlayer* data = &g_aimbot.m_players[target->index() - 1];
+	ShotRecord* resolved_shot = nullptr;
+	float best_shot_delta = std::numeric_limits<float>::max();
+	const float event_time = game::TICKS_TO_TIME(g_cl.m_local->m_nTickBase());
+	for (auto& shot : m_shots) {
+		if (shot.m_target != target || shot.m_resolver_hit_recorded)
+			continue;
+
+		const float delta = std::fabs(event_time - (shot.m_time + shot.m_lat));
+		if (delta <= 1.f && delta < best_shot_delta) {
+			best_shot_delta = delta;
+			resolved_shot = &shot;
+		}
+	}
+
+	if (resolved_shot) {
+		if (resolved_shot->m_resolver_candidate >= 0) {
+			if (resolved_shot->m_resolver_miss_recorded) {
+				data->UndoResolverMiss(resolved_shot->m_resolver_candidate);
+				resolved_shot->m_resolver_miss_recorded = false;
+			}
+
+			if (resolved_shot->m_resolver_ambiguous_recorded) {
+				data->UndoResolverAmbiguous(resolved_shot->m_resolver_candidate);
+				resolved_shot->m_resolver_ambiguous_recorded = false;
+			}
+
+			data->RecordResolverHit(resolved_shot->m_resolver_candidate);
+		}
+		resolved_shot->m_resolver_hit_recorded = true;
+		data->m_missed_shots = 0;
+
+		resolver_debug::Log(tfm::format(
+			"SHOT_HIT target=%d candidate=%d hitgroup=%d damage=%.1f raw_yaw=%.2f resolved_yaw=%.2f",
+			target->index(), resolved_shot->m_resolver_candidate, group, damage,
+			resolved_shot->m_record ? resolved_shot->m_record->m_network_eye_angles.y : 0.f,
+			resolved_shot->m_record ? resolved_shot->m_record->m_eye_angles.y : 0.f
+		));
+	}
+
 	// if we hit a player, mark vis impacts.
 	if ( !m_vis_impacts.empty( ) ) {
 		for ( auto &i : m_vis_impacts ) {
@@ -334,31 +382,6 @@ void Shots::OnHurt( IGameEvent *evt ) {
 
 	while ( m_hits.size( ) > 128 )
 		m_hits.pop_back( );
-
-	AimPlayer *data = &g_aimbot.m_players[ target->index( ) - 1 ];
-	if ( !data )
-		return;
-
-	// A matching player_hurt event confirms the candidate. OnImpact can mark a
-	// provisional miss first; reverse that miss before recording the confirmed hit.
-	ShotRecord* resolved_shot = impact->m_shot;
-	if (resolved_shot && resolved_shot->m_resolver_candidate >= 0
-		&& !resolved_shot->m_resolver_hit_recorded) {
-		if (resolved_shot->m_resolver_miss_recorded)
-			data->UndoResolverMiss(resolved_shot->m_resolver_candidate);
-
-		data->RecordResolverHit(resolved_shot->m_resolver_candidate);
-		resolved_shot->m_resolver_hit_recorded = true;
-		resolver_debug::Log(tfm::format(
-			"SHOT_HIT target=%d candidate=%d hitgroup=%d damage=%.1f raw_yaw=%.2f resolved_yaw=%.2f",
-			target->index(), resolved_shot->m_resolver_candidate, group, damage,
-			resolved_shot->m_record ? resolved_shot->m_record->m_network_eye_angles.y : 0.f,
-			resolved_shot->m_record ? resolved_shot->m_record->m_eye_angles.y : 0.f
-		));
-	}
-
-	// we hit, reset missed shots counter.
-	data->m_missed_shots = 0;
 
 	size_t mode = impact->m_shot->m_record->m_mode;
 
