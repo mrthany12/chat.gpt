@@ -40,4 +40,9 @@ public:
 	std::array< vec3_t, 64 > m_impacts;
 };
 
+namespace resolver_debug {
+	// Append one timestamped line to resolver_debug.txt when file logging is enabled.
+	void Log(const std::string& message);
+}
+
 extern Resolver g_resolver;
