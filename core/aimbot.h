@@ -99,6 +99,14 @@ public:
 			--m_stand_stats[candidate].m_misses;
 	}
 
+	__forceinline void UndoResolverAmbiguous(int candidate) {
+		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
+			return;
+
+		if (m_stand_stats[candidate].m_ambiguous > 0)
+			--m_stand_stats[candidate].m_ambiguous;
+	}
+
 	__forceinline void ResetResolverStats() {
 		for (auto& stat : m_stand_stats)
 			stat = {};
