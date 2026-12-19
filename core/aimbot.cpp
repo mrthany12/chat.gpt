@@ -374,6 +374,25 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		// call resolver.
 		UpdateAnimations(current);
 
+		// Pair the received network angles with the exact angles used to build this record.
+		// The raw values are captured in LagRecord::store before ResolveAngles mutates m_eye_angles.
+		if (g_menu.main.aimbot.resolver_debug.get()) {
+			g_cl.print(
+				"angle-final idx=%d sim_tick=%d raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f "
+				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d\n",
+				player->index(),
+				current->m_sim_tick,
+				current->m_network_eye_angles.x,
+				current->m_network_eye_angles.y,
+				current->m_network_body,
+				current->m_eye_angles.x,
+				current->m_eye_angles.y,
+				(int)current->m_mode,
+				current->m_resolver_candidate,
+				current->m_has_angle_history ? 1 : 0
+			);
+		}
+
 		// create bone matrix for this record.
 		g_bones.setup(m_player, nullptr, current);
 	}
