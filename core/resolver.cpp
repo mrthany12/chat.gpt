@@ -482,6 +482,14 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 		}
 	}
 
+	// When angle history is not available, a fresh spotted-entity update is
+	// still a server-reported foot-yaw observation and is preferable to guessing.
+	if (record->m_has_spotted_foot_yaw) {
+		record->m_resolver_candidate = 8;
+		record->m_eye_angles.y = record->m_spotted_foot_yaw;
+		return;
+	}
+
 	// Fall back to the original six-way sequence until history is available.
 	switch( data->m_stand_index2 % 6 ) {
 
