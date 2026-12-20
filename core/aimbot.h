@@ -11,9 +11,6 @@ struct AnimationBackup_t {
 	vec3_t               m_origin, m_abs_origin;
 	vec3_t               m_velocity, m_abs_velocity;
 	int                  m_flags, m_eflags;
-	int                  m_tick_count;
-	float                m_simulation_time;
-	float                m_poses[24];
 	float                m_duck, m_body;
 	ang_t                m_eye_angles, m_abs_angles, m_abs_rotation;
 	ang_t                m_rotation, m_network_angles;
@@ -91,11 +88,6 @@ public:
 	Player*   m_player;
 	float	  m_spawn;
 	records_t m_records;
-
-	// Private animation chain, advanced once per unique simulation-time sample.
-	CCSGOPlayerAnimState m_animation_state{};
-	float m_last_animation_sim_time = 0.f;
-	bool m_animation_state_valid = false;
 
 	// aimbot data.
 	hitboxcan_t m_hitboxes;
@@ -213,9 +205,6 @@ public:
 		m_moved = false;
 		m_body = 0.f;
 		m_old_body = 0.f;
-		m_animation_state = {};
-		m_last_animation_sim_time = 0.f;
-		m_animation_state_valid = false;
 		ClearSpottedFootYaw();
 		ResetResolverStats();
 
