@@ -200,9 +200,15 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	record->m_fake_walk = false;
 	record->m_mode = Resolver::Modes::RESOLVE_NONE;
 
+	// A zero ground velocity from the received record means the player has
+	// stopped. Do not replace it with an average derived from the entire
+	// choked origin delta, which can include ticks from before the stop.
+	const bool stationary_on_ground = (record->m_flags & FL_ONGROUND)
+		&& record->m_velocity.length_2d() <= 0.1f;
+
 	// fix velocity.
 	// https://github.com/VSES/SourceEngine2007/blob/master/se2007/game/client/c_baseplayer.cpp#L659
-	if (record->m_lag > 0 && record->m_lag < 16 && m_records.size() >= 2) {
+	if (!stationary_on_ground && record->m_lag > 0 && record->m_lag < 16 && m_records.size() >= 2) {
 		// get pointer to previous record.
 		LagRecord* previous = m_records[1].get();
 
@@ -268,7 +274,7 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 				// fix crouching players.
 				m_player->m_flDuckAmount() = previous->m_duck + change;
 
-				if (!record->m_fake_walk) {
+				if (!record->m_fake_walk && !stationary_on_ground) {
 					// fix the velocity till the moment of animation.
 					vec3_t velo = record->m_velocity - previous->m_velocity;
 
@@ -353,7 +359,10 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	if (fake)
 		g_resolver.ResolvePoses(m_player, record);
 
-	// store updated/animated poses and rotation in lagrecord.
+	// Store the generated layers and poses together. Keeping the received
+	// movement layer while saving only the recalculated poses can replay a
+	// walk cycle on an otherwise stationary historical pose.
+	m_player->GetAnimLayers(record->m_layers);
 	m_player->GetPoseParameters(record->m_poses);
 	record->m_abs_ang = m_player->GetAbsAngles();
 
