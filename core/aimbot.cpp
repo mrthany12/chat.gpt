@@ -139,42 +139,39 @@ bool AimPlayer::GetLatestSpottedFootYaw(Player* player, float spawn_time, const 
 }
 
 void AimPlayer::UpdateAnimations(LagRecord* record) {
-	CCSGOPlayerAnimState* state = m_player->m_PlayerAnimState();
-	if (!state)
+	if (!m_player || !record || !g_csgo.m_globals)
 		return;
 
-	// player respawned.
+	CCSGOPlayerAnimState* state = m_player->m_PlayerAnimState();
+	if (!state) {
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
+		return;
+	}
+
+	// Respawns break the animation chain and per-life resolver learning.
 	if (m_player->m_flSpawnTime() != m_spawn) {
-		// Reset animation and per-life resolver feedback when this entity respawns.
 		game::ResetAnimationState(state);
 		ResetResolverStats();
 		m_stand_index = 0;
 		m_stand_index2 = 0;
 		m_body_index = 0;
 		m_moved = false;
-
-		// note new spawn time.
+		m_animation_state = {};
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
 		m_spawn = m_player->m_flSpawnTime();
 	}
 
-	// Capture local client animstate yaw before simulating this historical record.
-	// It is explicitly a low-confidence fallback, not a server-reported foot yaw.
-	record->m_has_client_anim_foot_yaw = std::isfinite(state->m_goal_feet_yaw);
+	// Prefer the previous reconstructed state as the fallback animstate observation.
+	const float animstate_yaw = m_animation_state_valid
+		? m_animation_state.m_goal_feet_yaw : state->m_goal_feet_yaw;
+	record->m_has_client_anim_foot_yaw = std::isfinite(animstate_yaw);
 	if (record->m_has_client_anim_foot_yaw)
-		record->m_client_anim_foot_yaw = math::NormalizedAngle(state->m_goal_feet_yaw);
+		record->m_client_anim_foot_yaw = math::NormalizedAngle(animstate_yaw);
 
-	// backup curtime.
-	float curtime = g_csgo.m_globals->m_curtime;
-	float frametime = g_csgo.m_globals->m_frametime;
-
-	// set curtime to animtime.
-	// set frametime to ipt just like on the server during simulation.
-	g_csgo.m_globals->m_curtime = record->m_anim_time;
-	g_csgo.m_globals->m_frametime = g_csgo.m_globals->m_interval;
-
-	// backup stuff that we do not want to fuck with.
-	AnimationBackup_t backup;
-
+	// Preserve every live field touched by historical simulation.
+	AnimationBackup_t backup{};
 	backup.m_origin = m_player->m_vecOrigin();
 	backup.m_abs_origin = m_player->GetAbsOrigin();
 	backup.m_velocity = m_player->m_vecVelocity();
@@ -189,174 +186,178 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	backup.m_rotation = m_player->m_angRotation();
 	backup.m_network_angles = m_player->m_angNetworkAngles();
 	backup.m_client_side_animation = m_player->m_bClientSideAnimation();
+	backup.m_simulation_time = m_player->m_flSimulationTime();
+	backup.m_tick_count = g_csgo.m_globals->m_tick_count;
 	std::memcpy(&backup.m_anim_state, state, sizeof(*state));
 	m_player->GetAnimLayers(backup.m_layers);
+	m_player->GetPoseParameters(backup.m_poses);
 
-	// is player a bot?
-	bool bot = game::IsFakePlayer(m_player->index());
+	const float interval = g_csgo.m_globals->m_interval;
+	const float old_curtime = g_csgo.m_globals->m_curtime;
+	const float old_frametime = g_csgo.m_globals->m_frametime;
+	const bool bot = game::IsFakePlayer(m_player->index());
 
-	// reset fakewalk state.
+	// The deque remains lag-compensation history. Only its immediately older,
+	// same-life simulation sample may seed the animation reconstruction.
+	LagRecord* previous = m_records.size() > 1 ? m_records[1].get() : nullptr;
+	const bool previous_valid = previous && !previous->dormant()
+		&& previous->m_player == m_player
+		&& previous->m_spawn_time == record->m_spawn_time
+		&& previous->m_sim_time < record->m_sim_time;
+
 	record->m_fake_walk = false;
 	record->m_mode = Resolver::Modes::RESOLVE_NONE;
 
-	// fix velocity.
-	// https://github.com/VSES/SourceEngine2007/blob/master/se2007/game/client/c_baseplayer.cpp#L659
-	if (record->m_lag > 0 && record->m_lag < 16 && m_records.size() >= 2) {
-		// get pointer to previous record.
-		LagRecord* previous = m_records[1].get();
-
-		if (previous && !previous->dormant())
-			record->m_velocity = (record->m_origin - previous->m_origin) * (1.f / game::TICKS_TO_TIME(record->m_lag));
+	// Reconstruct average velocity from the actual simulation-time interval.
+	if (previous_valid && record->m_lag > 0 && record->m_lag < 16) {
+		const float delta_time = record->m_sim_time - previous->m_sim_time;
+		if (delta_time > 0.f && std::isfinite(delta_time))
+			record->m_velocity = (record->m_origin - previous->m_origin) * (1.f / delta_time);
 	}
 
-	// set this fucker, it will get overriden.
 	record->m_anim_velocity = record->m_velocity;
 
-	// fix various issues with the game eW91dHViZS5jb20vZHlsYW5ob29r
-	// these issues can only occur when a player is choking data.
+	// Detect fake-walk only on multi-tick updates with usable animation layers.
 	if (record->m_lag > 1 && !bot) {
-		// detect fakewalk.
-		float speed = record->m_velocity.length();
-
-		if (record->m_flags & FL_ONGROUND && record->m_layers[6].m_weight == 0.f && speed > 0.1f && speed < 100.f)
+		const float speed = record->m_velocity.length();
+		if ((record->m_flags & FL_ONGROUND) && record->m_layers[6].m_weight == 0.f
+			&& speed > 0.1f && speed < 100.f) {
 			record->m_fake_walk = true;
+		}
 
-		if (record->m_fake_walk)
-			record->m_anim_velocity = record->m_velocity = { 0.f, 0.f, 0.f };
+		if (record->m_fake_walk) {
+			record->m_velocity = {};
+			record->m_anim_velocity = {};
+		}
 
-		// we need atleast 2 updates/records
-		// to fix these issues.
-		if (m_records.size() >= 2) {
-			// get pointer to previous record.
-			LagRecord* previous = m_records[1].get();
+		if (previous_valid) {
+			// Rebuild the ground transition using the previous corrected state and
+			// current animation layers; preserve the raw network flags for diagnostics.
+			m_player->m_fFlags() = previous->m_resolver_flags;
+			m_player->m_fFlags() &= ~FL_ONGROUND;
 
-			if (previous && !previous->dormant()) {
-				// set previous flags.
-				m_player->m_fFlags() = previous->m_flags;
+			if ((record->m_flags & FL_ONGROUND) && (previous->m_flags & FL_ONGROUND))
+				m_player->m_fFlags() |= FL_ONGROUND;
 
-				// strip the on ground flag.
-				m_player->m_fFlags() &= ~FL_ONGROUND;
-
-				// been onground for 2 consecutive ticks? fuck yeah.
-				if (record->m_flags & FL_ONGROUND && previous->m_flags & FL_ONGROUND)
-					m_player->m_fFlags() |= FL_ONGROUND;
-
-				//if( record->m_layers[ 4 ].m_weight != 0.f && previous->m_layers[ 4 ].m_weight == 0.f && record->m_layers[ 5 ].m_weight != 0.f )
-				//	m_player->m_fFlags( ) |= FL_ONGROUND;
-
-				// fix jump_fall.
-				if (record->m_layers[4].m_weight != 1.f && previous->m_layers[4].m_weight == 1.f && record->m_layers[5].m_weight != 0.f)
-					m_player->m_fFlags() |= FL_ONGROUND;
-
-				if (record->m_flags & FL_ONGROUND && !(previous->m_flags & FL_ONGROUND))
-					m_player->m_fFlags() &= ~FL_ONGROUND;
-
-				// fix crouching players.
-				// the duck amount we receive when people choke is of the last simulation.
-				// if a player chokes packets the issue here is that we will always receive the last duckamount.
-				// but we need the one that was animated.
-				// therefore we need to compute what the duckamount was at animtime.
-
-				// delta in duckamt and delta in time..
-				float duck = record->m_duck - previous->m_duck;
-				float time = record->m_sim_time - previous->m_sim_time;
-
-				// get the duckamt change per tick.
-				float change = (duck / time) * g_csgo.m_globals->m_interval;
-
-				// fix crouching players.
-				m_player->m_flDuckAmount() = previous->m_duck + change;
-
-				if (!record->m_fake_walk) {
-					// fix the velocity till the moment of animation.
-					vec3_t velo = record->m_velocity - previous->m_velocity;
-
-					// accel per tick.
-					vec3_t accel = (velo / time) * g_csgo.m_globals->m_interval;
-
-					// set the anim velocity to the previous velocity.
-					// and predict one tick ahead.
-					record->m_anim_velocity = previous->m_velocity + accel;
-				}
+			if (record->m_layers[4].m_weight != 1.f
+				&& previous->m_layers[4].m_weight == 1.f
+				&& record->m_layers[5].m_weight != 0.f) {
+				m_player->m_fFlags() |= FL_ONGROUND;
 			}
+
+			if ((record->m_flags & FL_ONGROUND) && !(previous->m_flags & FL_ONGROUND))
+				m_player->m_fFlags() &= ~FL_ONGROUND;
 		}
 	}
 
-	// // better fake angle detection.
-	// size_t consistency{};
-	// size_t size = std::min( 5u, m_records.size( ) );
-	// 
-	// for( size_t i{}; i < size; i++ ) {
-	//     // if we have lag on this record.
-	//     if( m_records[ i ].get( )->m_lag > 1 )
-	//         ++consistency;
-	// }
-	// 
-	// // compute lag consistency scale.
-	// float scale = ( float )consistency / ( float )size;
-	// 
-	// // if faking angles more than 80% of the time
-	// // and not bot, player uses fake angles.
-	// bool fake = g_menu.main.aimbot.correct.get( ) && !bot && scale > 0.8f;
-
-	// size_t consistency{ 0u };
-	// size_t size{ m_records.size( ) };
-	// 
-	// // add up records the player didn't lag.
-	// for( size_t i{ 0u }; i < size; i++ ) {
-	//     if( m_records[ i ].get( )->m_lag < 1 )
-	//         ++consistency;
-	// }
-	// 
-	// // compute lag consistency scale.
-	// float scale = ( float )consistency / size;
-	// 
-	// // lagged too much.
-	// bool fake = !bot && scale < 0.5f;
-
-	// Preserve reconstructed animation flags separately from raw network flags.
-	// ResolveMode must use the same ground state that the animation simulation used.
 	record->m_resolver_flags = m_player->m_fFlags();
+	record->m_anim_velocity = record->m_fake_walk ? vec3_t{} : record->m_velocity;
 
-	// Either legacy anti-aim correction or the explicit adaptive checkbox enables
-	// resolver processing. This lets "adaptive resolver" work independently.
-	bool fake = !bot && (g_menu.main.aimbot.correct.get()
+	const bool fake = !bot && (g_menu.main.aimbot.correct.get()
 		|| g_menu.main.aimbot.adaptive_resolver.get());
-
-	// if using fake angles, correct angles.
 	if (fake)
 		g_resolver.ResolveAngles(m_player, record);
 
-	// set stuff before animating.
-	m_player->m_vecOrigin() = record->m_origin;
-	m_player->m_vecVelocity() = m_player->m_vecAbsVelocity() = record->m_anim_velocity;
-	m_player->m_flLowerBodyYawTarget() = record->m_body;
+	// Replay only when the previous reconstructed state is exactly the prior
+	// lag record. Gaps, teleports and dormancy begin a fresh animation chain.
+	bool replay_previous = m_animation_state_valid && previous_valid
+		&& interval > 0.f
+		&& std::fabs(m_last_animation_sim_time - previous->m_sim_time) <= interval * 0.5f;
+	if (replay_previous) {
+		const int sim_ticks = record->m_sim_tick - previous->m_sim_tick;
+		const float origin_delta_sqr = (record->m_origin - previous->m_origin).length_sqr();
+		if (sim_ticks < 1 || sim_ticks > 16 || origin_delta_sqr > (64.f * 64.f))
+			replay_previous = false;
+	}
 
-	// EFL_DIRTY_ABSVELOCITY
-	// skip call to C_BaseEntity::CalcAbsoluteVelocity
-	m_player->m_iEFlags() &= ~0x1000;
+	const int animation_ticks = replay_previous
+		? record->m_sim_tick - previous->m_sim_tick : 1;
 
-	// write potentially resolved angles.
-	m_player->m_angEyeAngles() = record->m_eye_angles;
+	if (replay_previous) {
+		std::memcpy(state, &m_animation_state, sizeof(*state));
+		m_player->SetPoseParameters(previous->m_poses);
+		m_player->SetAnimLayers(previous->m_layers);
+	}
+	else {
+		// Never carry an old state through dormancy or a long simulation gap.
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
+		std::memcpy(state, &backup.m_anim_state, sizeof(*state));
+	}
 
-	// fix animating in same frame.
-	if (state->m_frame == g_csgo.m_globals->m_frame)
-		state->m_frame -= 1;
-
-	// 'm_animating' returns true if being called from SetupVelocity, passes raw velocity to animstate.
 	m_player->m_bClientSideAnimation() = true;
-	m_player->UpdateClientSideAnimation();
-	m_player->m_bClientSideAnimation() = false;
 
-	// correct poses if fake angles.
+	for (int step = 1; step <= animation_ticks; ++step) {
+		const float fraction = (float)step / (float)animation_ticks;
+		const bool final_step = step == animation_ticks;
+
+		float sim_time = record->m_sim_time;
+		vec3_t origin = record->m_origin;
+		vec3_t velocity = record->m_anim_velocity;
+		float duck = record->m_duck;
+		float body = record->m_body;
+		ang_t eye_angles = record->m_eye_angles;
+		int flags = record->m_resolver_flags;
+
+		if (replay_previous) {
+			sim_time = final_step
+				? record->m_sim_time
+				: m_last_animation_sim_time + interval * (float)step;
+
+			origin = previous->m_origin + (record->m_origin - previous->m_origin) * fraction;
+			velocity = previous->m_velocity
+				+ (record->m_anim_velocity - previous->m_velocity) * fraction;
+			duck = previous->m_duck + (record->m_duck - previous->m_duck) * fraction;
+
+			const float body_delta = math::NormalizedAngle(record->m_body - previous->m_body);
+			body = math::NormalizedAngle(previous->m_body + body_delta * fraction);
+
+			eye_angles.x = previous->m_eye_angles.x
+				+ (record->m_eye_angles.x - previous->m_eye_angles.x) * fraction;
+			const float eye_yaw_delta = math::NormalizedAngle(
+				record->m_eye_angles.y - previous->m_eye_angles.y);
+			eye_angles.y = math::NormalizedAngle(
+				previous->m_eye_angles.y + eye_yaw_delta * fraction);
+
+			flags = final_step ? record->m_resolver_flags : previous->m_resolver_flags;
+		}
+
+		g_csgo.m_globals->m_curtime = sim_time;
+		g_csgo.m_globals->m_frametime = interval;
+		g_csgo.m_globals->m_tick_count = replay_previous
+			? (final_step ? record->m_sim_tick : previous->m_sim_tick + step)
+			: record->m_sim_tick;
+
+		m_player->m_flSimulationTime() = sim_time;
+		m_player->m_fFlags() = flags;
+		m_player->m_vecOrigin() = origin;
+		m_player->SetAbsOrigin(origin);
+		m_player->m_vecVelocity() = velocity;
+		m_player->m_vecAbsVelocity() = velocity;
+		m_player->m_flDuckAmount() = duck;
+		m_player->m_flLowerBodyYawTarget() = body;
+		m_player->m_angEyeAngles() = eye_angles;
+		m_player->m_iEFlags() &= ~0x1000;
+
+		// Force one client animation update for each reconstructed server tick.
+		state->m_frame = g_csgo.m_globals->m_frame - 1;
+		m_player->UpdateClientSideAnimation();
+	}
+
 	if (fake)
 		g_resolver.ResolvePoses(m_player, record);
 
-	// store updated/animated poses and rotation in lagrecord.
 	m_player->GetPoseParameters(record->m_poses);
+	m_player->GetAnimLayers(record->m_layers);
 	record->m_abs_ang = m_player->GetAbsAngles();
 
-	// restore backup data.
+	// Save the private animation state to seed the next unique sim-time sample.
+	std::memcpy(&m_animation_state, state, sizeof(*state));
+	m_animation_state_valid = true;
+	m_last_animation_sim_time = record->m_sim_time;
+
+	// Restore the live entity, including poses. Historical poses belong only to
+	// the lag record and must not leak into the rendered entity.
 	m_player->m_vecOrigin() = backup.m_origin;
 	m_player->m_vecVelocity() = backup.m_velocity;
 	m_player->m_vecAbsVelocity() = backup.m_abs_velocity;
@@ -364,24 +365,21 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	m_player->m_iEFlags() = backup.m_eflags;
 	m_player->m_flDuckAmount() = backup.m_duck;
 	m_player->m_flLowerBodyYawTarget() = backup.m_body;
+	m_player->m_flSimulationTime() = backup.m_simulation_time;
 	m_player->m_angEyeAngles() = backup.m_eye_angles;
 	m_player->SetAbsOrigin(backup.m_abs_origin);
 	m_player->SetAbsAngles(backup.m_abs_angles);
 	m_player->m_angAbsRotation() = backup.m_abs_rotation;
 	m_player->m_angRotation() = backup.m_rotation;
 	m_player->m_angNetworkAngles() = backup.m_network_angles;
+	m_player->SetPoseParameters(backup.m_poses);
 	m_player->SetAnimLayers(backup.m_layers);
 	m_player->m_bClientSideAnimation() = backup.m_client_side_animation;
 
-	// Restore animstate internals after preserving the simulated record's poses and abs angle.
 	std::memcpy(state, &backup.m_anim_state, sizeof(*state));
-
-	// Poses remain on the entity for rendering; record->m_poses and record->m_abs_ang
-	// already hold the simulated values used to construct this historical record.
-
-	// restore globals.
-	g_csgo.m_globals->m_curtime = curtime;
-	g_csgo.m_globals->m_frametime = frametime;
+	g_csgo.m_globals->m_curtime = old_curtime;
+	g_csgo.m_globals->m_frametime = old_frametime;
+	g_csgo.m_globals->m_tick_count = backup.m_tick_count;
 }
 
 void AimPlayer::OnNetUpdate(Player* player) {
@@ -405,6 +403,9 @@ void AimPlayer::OnNetUpdate(Player* player) {
 	// if this happens, delete all the lagrecords.
 	if (reset) {
 		player->m_bClientSideAnimation() = true;
+		m_animation_state = {};
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
 		m_records.clear();
 		m_moved = false;
 		m_walk_record.m_sim_time = 0.f;
@@ -415,12 +416,17 @@ void AimPlayer::OnNetUpdate(Player* player) {
 	// just disable anim if this is the case.
 	if (disable) {
 		player->m_bClientSideAnimation() = true;
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
 		return;
 	}
 
 	// update player ptr if required.
 	// reset player if changed.
 	if (m_player != player) {
+		m_animation_state = {};
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
 		// ValidateSpottedOwner already discards ring entries on a reused entity slot.
 		m_records.clear();
 		ResetResolverStats();
@@ -434,6 +440,9 @@ void AimPlayer::OnNetUpdate(Player* player) {
 
 	// Reset per-life outcome learning before comparing any records from a new spawn.
 	if (m_spawn != player->m_flSpawnTime()) {
+		m_animation_state = {};
+		m_animation_state_valid = false;
+		m_last_animation_sim_time = 0.f;
 		// ValidateSpottedOwner already discarded spotted samples for the new life.
 		m_records.clear();
 		m_walk_record.m_sim_time = 0.f;
@@ -465,6 +474,10 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		}
 
 		if (insert) {
+			// Dormancy breaks the animation-time chain.
+			m_animation_state_valid = false;
+			m_last_animation_sim_time = 0.f;
+
 			// add new record.
 			m_records.emplace_front(std::make_shared< LagRecord >(player));
 
@@ -476,14 +489,11 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		}
 	}
 
-	bool update = (m_records.empty() || player->m_flSimulationTime() > m_records.front().get()->m_sim_time);
-
-	if (!update && !player->dormant() && player->m_vecOrigin() != player->m_vecOldOrigin()) {
-		update = true;
-
-		// fix data.
-		player->m_flSimulationTime() = game::TICKS_TO_TIME(g_csgo.m_cl->m_server_tick);
-	}
+	// Animation state advances once per unique server simulation-time sample.
+	// Origin-only interpolation is not a new lag-compensation/animation record.
+	bool update = !player->dormant() && (m_records.empty()
+		|| m_records.front()->dormant()
+		|| std::fabs(player->m_flSimulationTime() - m_records.front()->m_sim_time) > 0.0001f);
 
 	// this is the first data update we are receving
 	// OR we received data with a newer simulation context.
@@ -651,6 +661,9 @@ void AimPlayer::OnRoundStart(Player* player) {
 	// Round start clears the live radar snapshot, not the persistent observation ring.
 	ClearSpottedFootYawSnapshot(m_spotted_snapshot_generation);
 	m_walk_record = LagRecord{ };
+	m_animation_state = {};
+	m_animation_state_valid = false;
+	m_last_animation_sim_time = 0.f;
 	m_shots = 0;
 	m_missed_shots = 0;
 
