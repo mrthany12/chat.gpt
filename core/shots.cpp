@@ -187,8 +187,10 @@ void Shots::OnImpact( IGameEvent *evt ) {
 		shot->m_resolver_ambiguous_recorded = true;
 	}
 
-	g_cl.print("SHOT IMPACT target=%d candidate=%d pose_intersected=%d (awaiting hurt confirmation)\n",
-		target->index(), shot->m_resolver_candidate, pose_intersected ? 1 : 0);
+	g_cl.print("SHOT IMPACT target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f pose_intersected=%d (awaiting hurt confirmation)\n",
+		target->index(), shot->m_resolver_candidate, shot->m_resolver_source,
+		shot->m_resolver_confidence, shot->m_resolver_spotted_age,
+		pose_intersected ? 1 : 0);
 
 	resolver_debug::Log(tfm::format(
 		"SHOT_PENDING target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
@@ -233,11 +235,13 @@ void Shots::Update() {
 		if (g_csgo.m_engine->GetPlayerInfo(shot.m_target->index(), &info))
 			name = std::string(info.m_name).substr(0, 24);
 
-		g_cl.print("MISS %s (no player_hurt received; candidate=%d)\n",
-			name.c_str(), shot.m_resolver_candidate);
+		g_cl.print("MISS %s (unconfirmed; candidate=%d source=%d confidence=%.2f spotted_age=%.2f)\n",
+			name.c_str(), shot.m_resolver_candidate, shot.m_resolver_source,
+			shot.m_resolver_confidence, shot.m_resolver_spotted_age);
 		resolver_debug::Log(tfm::format(
-			"SHOT_MISS_UNCONFIRMED target=%d candidate=%d delay=%.2f",
-			shot.m_target->index(), shot.m_resolver_candidate, now - shot.m_impact_time
+			"SHOT_MISS_UNCONFIRMED target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f delay=%.2f",
+			shot.m_target->index(), shot.m_resolver_candidate, shot.m_resolver_source,
+			shot.m_resolver_confidence, shot.m_resolver_spotted_age, now - shot.m_impact_time
 		));
 	}
 }
