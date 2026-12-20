@@ -364,7 +364,11 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			if (candidate == legacy_air)
 				evidence += 0.35f;
 		}
-		if (std::fabs(math::NormalizedAngle(yaws[candidate] - legacy_yaw)) <= 3.f)
+		// In the legacy STAND2 sequence, the first angle is away + 180.
+		// Rewarding a candidate merely for matching that same fallback feeds the
+		// legacy choice back into the adaptive score and pins away_opposite.
+		if (candidate != RESOLVER_CANDIDATE_AWAY_OPPOSITE
+			&& std::fabs(math::NormalizedAngle(yaws[candidate] - legacy_yaw)) <= 3.f)
 			evidence += 0.18f;
 
 		const int tie_rank = (candidate - rotation + RESOLVER_CANDIDATE_COUNT)
