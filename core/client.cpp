@@ -429,7 +429,7 @@ void Client::UpdateInformation() {
 	g_csgo.m_prediction->SetLocalViewAngles(m_angle);
 
 	// set lby to predicted value.
-	g_cl.m_local->m_flLowerBodyYawTarget() = m_body;
+	g_cl.m_local->m_flLowerBodyYawTarget() = math::NormalizedAngle( m_body + g_hvh.GetReactiveLBYOffset( ) );
 
 	// CCSGOPlayerAnimState::Update, bypass already animated checks.
 	if (state->m_frame == g_csgo.m_globals->m_frame)

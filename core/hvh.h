@@ -53,12 +53,17 @@ public:
 	bool   m_twist_initialized;
 	size_t m_twist_mode;
 
+	float  m_reactive_lby_offset;
+	float  m_reactive_lby_until;
+
 public:
 	void IdealPitch( );
 	void AntiAimPitch( );
 	void AutoDirection( );
 	float FindFreestandGap( );
 	void DoTwistAntiAim( );
+	void TriggerReactiveLBY( );
+	float GetReactiveLBYOffset( );
 	void GetAntiAimDirection( );
     bool DoEdgeAntiAim( Player *player, ang_t &out );
 	void DoRealAntiAim( );

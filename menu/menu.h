@@ -199,6 +199,8 @@ public:
 	Dropdown fake_yaw;
 	Slider	 fake_relative;
 	Slider	 fake_jitter_range;
+	Checkbox reactive_lby;
+	Slider   reactive_lby_range;
 
 	Checkbox      lag_enable;
 	MultiDropdown lag_active;
@@ -398,6 +400,12 @@ public:
 		fake_jitter_range.setup("", XOR("fake_jitter_range"), 1.f, 90.f, false, 0, 0.f, 5.f, XOR(L"°"));
 		fake_jitter_range.AddShowCallback(callbacks::IsFakeAntiAimJitter);
 		RegisterElement(&fake_jitter_range, 1);
+
+		reactive_lby.setup(XOR("reactive lby on enemy fire / hurt"), XOR("reactive_lby"));
+		RegisterElement(&reactive_lby, 1);
+
+		reactive_lby_range.setup(XOR("lby random range"), XOR("reactive_lby_range"), 15.f, 180.f, false, 0, 90.f, 5.f, XOR(L"°"));
+		RegisterElement(&reactive_lby_range, 1);
 
 		// col 2.
 		lag_enable.setup(XOR("fake-lag"), XOR("lag_enable"));

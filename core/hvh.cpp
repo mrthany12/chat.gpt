@@ -2,6 +2,30 @@
 
 HVH g_hvh{ };
 
+void HVH::TriggerReactiveLBY( ) {
+	if( !g_menu.main.antiaim.reactive_lby.get( ) || !g_cl.m_local || !g_cl.m_local->alive( ) )
+		return;
+
+	float range = g_menu.main.antiaim.reactive_lby_range.get( );
+	if( !std::isfinite( range ) )
+		range = 90.f;
+	range = std::clamp( range, 15.f, 180.f );
+
+	// Avoid tiny offsets: pick a random magnitude and a random side.
+	const float magnitude = g_csgo.RandomFloat( 15.f, range );
+	const float sign = g_csgo.RandomInt( 0, 1 ) ? 1.f : -1.f;
+	m_reactive_lby_offset = magnitude * sign;
+	m_reactive_lby_until = g_csgo.m_globals->m_curtime + 0.45f;
+}
+
+float HVH::GetReactiveLBYOffset( ) {
+	if( !g_menu.main.antiaim.reactive_lby.get( ) ||
+		g_csgo.m_globals->m_curtime > m_reactive_lby_until )
+		return 0.f;
+
+	return m_reactive_lby_offset;
+}
+
 void HVH::IdealPitch( ) {
 	CCSGOPlayerAnimState *state = g_cl.m_local->m_PlayerAnimState( );
 	if( !state )

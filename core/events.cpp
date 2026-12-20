@@ -92,11 +92,37 @@ void events::player_hurt( IGameEvent* evt ) {
     if( evt ) {
         attacker = g_csgo.m_engine->GetPlayerForUserID( evt->m_keys->FindKey( HASH( "attacker" ) )->GetInt( ) );
         victim   = g_csgo.m_engine->GetPlayerForUserID( evt->m_keys->FindKey( HASH( "userid" ) )->GetInt( ) );
+        
+        // Local damage triggers a short randomized LBY offset.
+        if( victim == g_csgo.m_engine->GetLocalPlayer( ) )
+            g_hvh.TriggerReactiveLBY( );
 
         // a player damaged the local player.
         if( attacker > 0 && attacker < 64 && victim == g_csgo.m_engine->GetLocalPlayer( ) )
             g_visuals.m_offscreen_damage[ attacker ] = { 3.f, 0.f, colors::red };
     }
+}
+
+void events::weapon_fire( IGameEvent* evt ) {
+	if( !evt || !evt->m_keys || !g_cl.m_local || !g_cl.m_local->alive( ) )
+		return;
+
+	KeyValues* user_key = evt->m_keys->FindKey( HASH( "userid" ) );
+	if( !user_key )
+		return;
+
+	const int shooter_index = g_csgo.m_engine->GetPlayerForUserID( user_key->GetInt( ) );
+	const int local_index = g_csgo.m_engine->GetLocalPlayer( );
+	if( shooter_index <= 0 || shooter_index > g_csgo.m_globals->m_max_clients ||
+		shooter_index == local_index )
+		return;
+
+	Player* shooter = g_csgo.m_entlist->GetClientEntity< Player* >( shooter_index );
+	if( !shooter || shooter->m_iTeamNum( ) == g_cl.m_local->m_iTeamNum( ) )
+		return;
+
+	// An opposing player fired a shot.
+	g_hvh.TriggerReactiveLBY( );
 }
 
 void events::bullet_impact( IGameEvent* evt ) {
@@ -347,6 +373,7 @@ void Listener::init( ) {
 	add( XOR( "round_start" ), events::round_start );
 	add( XOR( "round_end" ), events::round_end );
 	add( XOR( "player_hurt" ), events::player_hurt );
+	add( XOR( "weapon_fire" ), events::weapon_fire );
 	add( XOR( "bullet_impact" ), events::bullet_impact );
 	add( XOR( "item_purchase" ), events::item_purchase );
 	add( XOR( "player_death" ), events::player_death );
