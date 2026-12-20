@@ -332,9 +332,9 @@ void Visuals::DrawResolverDebug( ) {
 		unsigned int misses = 0;
 		unsigned int ambiguous = 0;
 		if (candidate >= 0 && candidate < RESOLVER_CANDIDATE_COUNT) {
-			hits = data.m_stand_stats[candidate].m_hits;
-			misses = data.m_stand_stats[candidate].m_misses;
-			ambiguous = data.m_stand_stats[candidate].m_ambiguous;
+			hits = data.m_candidate_stats[candidate].m_hits;
+			misses = data.m_candidate_stats[candidate].m_misses;
+			ambiguous = data.m_candidate_stats[candidate].m_ambiguous;
 		}
 
 		lines.push_back({

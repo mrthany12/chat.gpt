@@ -572,34 +572,39 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				ambiguous = m_candidate_stats[candidate].m_ambiguous;
 			}
 
-			const std::string angle_log =
-				tfm::format(
-					"ANGLE idx=%d name=%s server_tick=%d sim_tick=%d sim_delta=%d "
-					"raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f eye_delta=%.2f lby_delta=%.2f ",
-					player->index(), enemy_name, current->m_tick, current->m_sim_tick,
-					current->m_sim_tick_delta,
-					current->m_network_eye_angles.x, current->m_network_eye_angles.y,
-					current->m_network_body, current->m_eye_yaw_delta, current->m_lby_delta
-				) +
-				tfm::format(
-					"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
-					"candidate_H/M/A=%u/%u/%u spotted_yaw=%.2f spotted_age=%.2f spotted_conf=%.2f "
-					"spotted_server_tick=%d spotted_client_tick=%d spotted_gen=%llu animstate_yaw=%.2f animstate_valid=%d "
-					"ring_count=%zu source=%d confidence=%.2f",
-					current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
-					candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous,
-					current->m_has_spotted_foot_yaw ? current->m_spotted_foot_yaw : 0.f,
-					current->m_spotted_foot_yaw_age,
-					current->m_spotted_foot_yaw_confidence,
-					current->m_spotted_foot_yaw_server_tick,
-					current->m_spotted_foot_yaw_client_tick,
-					(unsigned long long)current->m_spotted_foot_yaw_generation,
-					current->m_client_anim_foot_yaw,
-					current->m_has_client_anim_foot_yaw ? 1 : 0,
-					m_spotted_history_count,
-					current->m_resolver_source,
-					current->m_resolver_confidence
-				);
+			std::string angle_log = tfm::format(
+				"ANGLE idx=%d name=%s server_tick=%d sim_tick=%d sim_delta=%d "
+				"raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f eye_delta=%.2f lby_delta=%.2f ",
+				player->index(), enemy_name, current->m_tick, current->m_sim_tick,
+				current->m_sim_tick_delta,
+				current->m_network_eye_angles.x, current->m_network_eye_angles.y,
+				current->m_network_body, current->m_eye_yaw_delta, current->m_lby_delta
+			);
+
+			// Tinyformat exposes overloads for up to 16 values. Keep each
+			// fragment below that limit and append it to the same log line.
+			angle_log += tfm::format(
+				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
+				"candidate_H/M/A=%u/%u/%u spotted_yaw=%.2f spotted_age=%.2f spotted_conf=%.2f ",
+				current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
+				candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous,
+				current->m_has_spotted_foot_yaw ? current->m_spotted_foot_yaw : 0.f,
+				current->m_spotted_foot_yaw_age,
+				current->m_spotted_foot_yaw_confidence
+			);
+
+			angle_log += tfm::format(
+				"spotted_server_tick=%d spotted_client_tick=%d spotted_gen=%llu "
+				"animstate_yaw=%.2f animstate_valid=%d ring_count=%zu source=%d confidence=%.2f",
+				current->m_spotted_foot_yaw_server_tick,
+				current->m_spotted_foot_yaw_client_tick,
+				(unsigned long long)current->m_spotted_foot_yaw_generation,
+				current->m_client_anim_foot_yaw,
+				current->m_has_client_anim_foot_yaw ? 1 : 0,
+				m_spotted_history_count,
+				current->m_resolver_source,
+				current->m_resolver_confidence
+			);
 
 			resolver_debug::Log(angle_log);
 		}
