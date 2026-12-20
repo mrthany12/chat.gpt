@@ -11,6 +11,9 @@ void Shots::OnShotFire( Player *target, float damage, int bullets, LagRecord *re
 		shot.m_target = target;
 		shot.m_record = record;
 		shot.m_resolver_candidate = (target && record) ? record->m_resolver_candidate : -1;
+		shot.m_resolver_confidence = (target && record) ? record->m_resolver_confidence : 0.f;
+		shot.m_resolver_spotted_age = (target && record) ? record->m_spotted_foot_yaw_age : -1.f;
+		shot.m_resolver_source = (target && record) ? record->m_resolver_source : -1;
 		shot.m_time = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
 		shot.m_lat = g_cl.m_latency;
 		shot.m_damage = damage;
@@ -188,9 +191,11 @@ void Shots::OnImpact( IGameEvent *evt ) {
 		target->index(), shot->m_resolver_candidate, pose_intersected ? 1 : 0);
 
 	resolver_debug::Log(tfm::format(
-		"SHOT_PENDING target=%d candidate=%d mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
-		target->index(), shot->m_resolver_candidate, (int)shot->m_record->m_mode,
-		pose_intersected ? 1 : 0, shot->m_record->m_network_eye_angles.y,
+		"SHOT_PENDING target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f mode=%d pose_intersected=%d raw_yaw=%.2f resolved_yaw=%.2f impact=(%.1f,%.1f,%.1f)",
+		target->index(), shot->m_resolver_candidate, shot->m_resolver_source,
+		shot->m_resolver_confidence, shot->m_resolver_spotted_age,
+		(int)shot->m_record->m_mode, pose_intersected ? 1 : 0,
+		shot->m_record->m_network_eye_angles.y,
 		shot->m_record->m_eye_angles.y, pos.x, pos.y, pos.z
 	));
 
@@ -301,10 +306,8 @@ void Shots::OnHurt( IGameEvent *evt ) {
 		g_notify.add( out );
 	}
 
-	if ( group == HITGROUP_GENERIC )
-		return;
-
-	// Match the confirmed hurt directly against fired shots. This also works when
+	// Match every confirmed player_hurt event, including generic damage events
+	// for which the engine does not provide a normal hitgroup. This also works when
 	// player_hurt is delivered before bullet_impact and no ImpactRecord exists yet.
 	AimPlayer* data = &g_aimbot.m_players[target->index() - 1];
 	ShotRecord* resolved_shot = nullptr;
@@ -339,8 +342,10 @@ void Shots::OnHurt( IGameEvent *evt ) {
 		data->m_missed_shots = 0;
 
 		resolver_debug::Log(tfm::format(
-			"SHOT_HIT target=%d candidate=%d hitgroup=%d damage=%.1f raw_yaw=%.2f resolved_yaw=%.2f",
-			target->index(), resolved_shot->m_resolver_candidate, group, damage,
+			"SHOT_HIT target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f hitgroup=%d damage=%.1f raw_yaw=%.2f resolved_yaw=%.2f",
+			target->index(), resolved_shot->m_resolver_candidate, resolved_shot->m_resolver_source,
+			resolved_shot->m_resolver_confidence, resolved_shot->m_resolver_spotted_age,
+			group, damage,
 			resolved_shot->m_record ? resolved_shot->m_record->m_network_eye_angles.y : 0.f,
 			resolved_shot->m_record ? resolved_shot->m_record->m_eye_angles.y : 0.f
 		));

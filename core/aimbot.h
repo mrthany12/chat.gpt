@@ -8,12 +8,15 @@ enum HitscanMode : int {
 };
 
 struct AnimationBackup_t {
-	vec3_t           m_origin, m_abs_origin;
-	vec3_t           m_velocity, m_abs_velocity;
-	int              m_flags, m_eflags;
-	float            m_duck, m_body;
-	ang_t            m_eye_angles;
-	C_AnimationLayer m_layers[ 13 ];
+	vec3_t               m_origin, m_abs_origin;
+	vec3_t               m_velocity, m_abs_velocity;
+	int                  m_flags, m_eflags;
+	float                m_duck, m_body;
+	ang_t                m_eye_angles, m_abs_angles, m_abs_rotation;
+	ang_t                m_rotation, m_network_angles;
+	bool                 m_client_side_animation;
+	CCSGOPlayerAnimState m_anim_state;
+	C_AnimationLayer     m_layers[ 13 ];
 };
 
 struct HitscanData_t {
@@ -32,9 +35,41 @@ struct HitscanBox_t {
 	}
 };
 
-// Resolver candidate identifiers are persisted in LagRecord and ShotRecord.
-constexpr int RESOLVER_CANDIDATE_COUNT = 9;
+// Candidate IDs are stable across modes and persisted in LagRecord / ShotRecord.
+enum ResolverCandidateId : int {
+	RESOLVER_CANDIDATE_CURRENT_LBY = 0,
+	RESOLVER_CANDIDATE_PREVIOUS_LBY,
+	RESOLVER_CANDIDATE_CURRENT_EYE,
+	RESOLVER_CANDIDATE_PREVIOUS_EYE,
+	RESOLVER_CANDIDATE_AWAY,
+	RESOLVER_CANDIDATE_AWAY_OPPOSITE,
+	RESOLVER_CANDIDATE_AWAY_LEFT_110,
+	RESOLVER_CANDIDATE_AWAY_RIGHT_110,
+	RESOLVER_CANDIDATE_SPOTTED_FOOTYAW,
+	RESOLVER_CANDIDATE_CLIENT_ANIMSTATE,
+	RESOLVER_CANDIDATE_AIR_OPPOSITE,
+	RESOLVER_CANDIDATE_AIR_LEFT_90,
+	RESOLVER_CANDIDATE_AIR_RIGHT_90,
+	RESOLVER_CANDIDATE_LAST_MOVING_LBY,
+	RESOLVER_CANDIDATE_LAST_MOVING_LBY_OPPOSITE
+};
+
+constexpr int RESOLVER_CANDIDATE_COUNT = 15;
 constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_AGE = 1.5f;
+constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_ORIGIN_DELTA = 256.f;
+constexpr size_t RESOLVER_SPOTTED_HISTORY_SIZE = 128;
+
+struct SpottedFootYawSample {
+	Player*        m_player = nullptr;
+	float          m_spawn_time = 0.f;
+	float          m_receive_time = 0.f;
+	int            m_client_tick = 0;
+	int            m_server_tick = 0;
+	float          m_yaw = 0.f;
+	vec3_t         m_origin{};
+	std::uint64_t  m_generation = 0;
+	bool           m_valid = false;
+};
 
 struct ResolverCandidateStats {
 	unsigned int m_hits = 0;
@@ -69,63 +104,74 @@ public:
 	int m_stand_index2;
 	int m_body_index;
 
-	// Periodic server-reported foot yaw from ProcessSpottedEntityUpdate.
+	// Current radar snapshot; new_update clears only this view, never the history ring.
 	float  m_spotted_foot_yaw = 0.f;
 	float  m_spotted_foot_yaw_time = 0.f;
 	int    m_spotted_foot_yaw_tick = 0;
+	int    m_spotted_foot_yaw_server_tick = 0;
 	vec3_t m_spotted_foot_yaw_origin{};
 	bool   m_has_spotted_foot_yaw = false;
+	std::uint64_t m_spotted_snapshot_generation = 0;
 
-	__forceinline void ClearSpottedFootYaw() {
-		m_spotted_foot_yaw = 0.f;
-		m_spotted_foot_yaw_time = 0.f;
-		m_spotted_foot_yaw_tick = 0;
-		m_spotted_foot_yaw_origin = {};
-		m_has_spotted_foot_yaw = false;
-	}
+	// Persistent per-slot history also receives observations while the entity is dormant.
+	std::array< SpottedFootYawSample, RESOLVER_SPOTTED_HISTORY_SIZE > m_spotted_history{};
+	std::size_t m_spotted_history_head = 0;
+	std::size_t m_spotted_history_count = 0;
+	Player* m_spotted_owner = nullptr;
+	float m_spotted_owner_spawn = 0.f;
+
+	void ClearSpottedFootYawSnapshot(std::uint64_t generation = 0);
+	void ClearSpottedFootYawHistory();
+	void ClearSpottedFootYaw();
+	void ValidateSpottedOwner(Player* player);
+	void AddSpottedFootYaw(Player* player, float yaw, const vec3_t& origin,
+		float receive_time, int client_tick, int server_tick, std::uint64_t generation);
+	bool GetLatestSpottedFootYaw(Player* player, float spawn_time, const vec3_t& origin,
+		float now, float& yaw, float& age, float& confidence, int& client_tick,
+		int& server_tick, std::uint64_t& generation) const;
 
 	// Outcome feedback is isolated per enemy and per candidate.
-	std::array< ResolverCandidateStats, RESOLVER_CANDIDATE_COUNT > m_stand_stats{};
+	std::array< ResolverCandidateStats, RESOLVER_CANDIDATE_COUNT > m_candidate_stats{};
 
 	__forceinline void RecordResolverHit(int candidate) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		++m_stand_stats[candidate].m_hits;
+		++m_candidate_stats[candidate].m_hits;
 	}
 
 	__forceinline void RecordResolverMiss(int candidate) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		++m_stand_stats[candidate].m_misses;
+		++m_candidate_stats[candidate].m_misses;
 	}
 
 	__forceinline void RecordResolverAmbiguous(int candidate) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		++m_stand_stats[candidate].m_ambiguous;
+		++m_candidate_stats[candidate].m_ambiguous;
 	}
 
 	__forceinline void UndoResolverMiss(int candidate) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		if (m_stand_stats[candidate].m_misses > 0)
-			--m_stand_stats[candidate].m_misses;
+		if (m_candidate_stats[candidate].m_misses > 0)
+			--m_candidate_stats[candidate].m_misses;
 	}
 
 	__forceinline void UndoResolverAmbiguous(int candidate) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		if (m_stand_stats[candidate].m_ambiguous > 0)
-			--m_stand_stats[candidate].m_ambiguous;
+		if (m_candidate_stats[candidate].m_ambiguous > 0)
+			--m_candidate_stats[candidate].m_ambiguous;
 	}
 
 	__forceinline void ResetResolverStats() {
-		for (auto& stat : m_stand_stats)
+		for (auto& stat : m_candidate_stats)
 			stat = {};
 	}
 

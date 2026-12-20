@@ -4,7 +4,8 @@ class ShotRecord {
 public:
 	__forceinline ShotRecord( ) : m_target{}, m_record{}, m_time{}, m_lat{}, m_damage{}, m_pos{},
 		m_matched{}, m_impact_time{}, m_miss_logged{ false }, m_resolver_candidate{ -1 }, m_resolver_miss_recorded{ false },
-		m_resolver_ambiguous_recorded{ false }, m_resolver_hit_recorded{ false } {}
+		m_resolver_ambiguous_recorded{ false }, m_resolver_hit_recorded{ false },
+		m_resolver_confidence{ 0.f }, m_resolver_spotted_age{ -1.f }, m_resolver_source{ -1 } {}
 
 public:
 	Player*    m_target;
@@ -20,6 +21,9 @@ public:
 	bool       m_resolver_miss_recorded;
 	bool       m_resolver_ambiguous_recorded;
 	bool       m_resolver_hit_recorded;
+	float      m_resolver_confidence;
+	float      m_resolver_spotted_age;
+	int        m_resolver_source;
 };
 
 class VisualImpactData_t {

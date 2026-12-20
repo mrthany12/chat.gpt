@@ -93,10 +93,22 @@ public:
 	ang_t  m_network_eye_angles;
 	float  m_network_body;
 
-	// Snapshot of the latest fresh spotted-entity foot-yaw observation.
+	// Snapshot of the latest applicable server-reported spotted foot-yaw observation.
 	float  m_spotted_foot_yaw;
 	float  m_spotted_foot_yaw_age;
+	float  m_spotted_foot_yaw_confidence;
+	int    m_spotted_foot_yaw_client_tick;
+	int    m_spotted_foot_yaw_server_tick;
+	std::uint64_t m_spotted_foot_yaw_generation;
 	bool   m_has_spotted_foot_yaw;
+
+	// Client animstate foot yaw is a low-confidence fallback, not server data.
+	float  m_client_anim_foot_yaw;
+	bool   m_has_client_anim_foot_yaw;
+
+	// Candidate selection provenance, copied into the shot at fire time.
+	float  m_resolver_confidence;
+	int    m_resolver_source;
 
 	// Per-simulation-update angle history features, populated by AimPlayer::OnNetUpdate.
 	int    m_sim_tick;
@@ -124,7 +136,15 @@ public:
 		m_network_body{},
 		m_spotted_foot_yaw{},
 		m_spotted_foot_yaw_age{ -1.f },
+		m_spotted_foot_yaw_confidence{ 0.f },
+		m_spotted_foot_yaw_client_tick{ 0 },
+		m_spotted_foot_yaw_server_tick{ 0 },
+		m_spotted_foot_yaw_generation{ 0 },
 		m_has_spotted_foot_yaw{ false },
+		m_client_anim_foot_yaw{ 0.f },
+		m_has_client_anim_foot_yaw{ false },
+		m_resolver_confidence{ 0.f },
+		m_resolver_source{ -1 },
 		m_sim_tick{},
 		m_sim_tick_delta{},
 		m_eye_yaw_delta{},
@@ -146,7 +166,15 @@ public:
 		m_network_body{},
 		m_spotted_foot_yaw{},
 		m_spotted_foot_yaw_age{ -1.f },
+		m_spotted_foot_yaw_confidence{ 0.f },
+		m_spotted_foot_yaw_client_tick{ 0 },
+		m_spotted_foot_yaw_server_tick{ 0 },
+		m_spotted_foot_yaw_generation{ 0 },
 		m_has_spotted_foot_yaw{ false },
+		m_client_anim_foot_yaw{ 0.f },
+		m_has_client_anim_foot_yaw{ false },
+		m_resolver_confidence{ 0.f },
+		m_resolver_source{ -1 },
 		m_sim_tick{},
 		m_sim_tick_delta{},
 		m_eye_yaw_delta{},

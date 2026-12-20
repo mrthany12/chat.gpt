@@ -206,6 +206,10 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
 	// mark this record if it contains a shot.
 	MatchShot( data, record );
 
+	record->m_resolver_candidate = -1;
+	record->m_resolver_source = -1;
+	record->m_resolver_confidence = 0.f;
+
 	// next up mark this record with a resolver mode that will be used.
 	SetMode( record );
 
@@ -243,8 +247,204 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
 	else if( record->m_mode == Modes::RESOLVE_AIR )
 		ResolveAir( data, record );
 
+	// Keep the legacy result as a baseline, then score stable candidate IDs across
+	// WALK, STAND, BODY, STOPPED_MOVING, STAND1 and AIR records.
+	const float legacy_yaw = record->m_eye_angles.y;
+	if (g_menu.main.config.mode.get() != 1)
+		ApplyAdaptiveCandidates(data, record, legacy_yaw);
+
 	// normalize the eye angles, doesn't really matter but its clean.
 	math::NormalizeAngle( record->m_eye_angles.y );
+}
+
+void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float legacy_yaw) {
+	if (!data || !record || !g_menu.main.aimbot.adaptive_resolver.get())
+		return;
+
+	LagRecord* previous = data->m_records.size() > 1 ? data->m_records[1].get() : nullptr;
+	const bool previous_valid = previous && !previous->dormant()
+		&& previous->m_player == data->m_player
+		&& previous->m_spawn_time == record->m_spawn_time;
+	const float away = GetAwayAngle(record);
+
+	std::array<float, RESOLVER_CANDIDATE_COUNT> yaws{};
+	std::array<bool, RESOLVER_CANDIDATE_COUNT> valid{};
+	std::array<float, RESOLVER_CANDIDATE_COUNT> scores{};
+	scores.fill(std::numeric_limits<float>::lowest());
+
+	auto set_candidate = [&](int id, float yaw) {
+		if (id < 0 || id >= RESOLVER_CANDIDATE_COUNT || !std::isfinite(yaw))
+			return;
+		yaws[id] = math::NormalizedAngle(yaw);
+		valid[id] = true;
+	};
+
+	// Core candidates retain one stable meaning in every resolver mode.
+	set_candidate(RESOLVER_CANDIDATE_CURRENT_LBY, record->m_network_body);
+	set_candidate(RESOLVER_CANDIDATE_CURRENT_EYE, record->m_network_eye_angles.y);
+	set_candidate(RESOLVER_CANDIDATE_AWAY, away);
+	set_candidate(RESOLVER_CANDIDATE_AWAY_OPPOSITE, away + 180.f);
+	set_candidate(RESOLVER_CANDIDATE_AWAY_LEFT_110, away + 110.f);
+	set_candidate(RESOLVER_CANDIDATE_AWAY_RIGHT_110, away - 110.f);
+	if (previous_valid) {
+		set_candidate(RESOLVER_CANDIDATE_PREVIOUS_LBY, previous->m_network_body);
+		set_candidate(RESOLVER_CANDIDATE_PREVIOUS_EYE, previous->m_network_eye_angles.y);
+	}
+
+	// Server-reported candidate is preferred whenever a fresh applicable sample exists.
+	// The client animstate candidate is only available as its lower-confidence fallback.
+	if (record->m_has_spotted_foot_yaw)
+		set_candidate(RESOLVER_CANDIDATE_SPOTTED_FOOTYAW, record->m_spotted_foot_yaw);
+	else if (record->m_has_client_anim_foot_yaw)
+		set_candidate(RESOLVER_CANDIDATE_CLIENT_ANIMSTATE, record->m_client_anim_foot_yaw);
+
+	// Air candidates have fixed IDs; they never reuse standing candidate indices.
+	if (record->m_mode == Modes::RESOLVE_AIR && record->m_velocity.length_2d() >= 60.f) {
+		const float velocity_yaw = math::rad_to_deg(
+			std::atan2(record->m_velocity.y, record->m_velocity.x));
+		set_candidate(RESOLVER_CANDIDATE_AIR_OPPOSITE, velocity_yaw + 180.f);
+		set_candidate(RESOLVER_CANDIDATE_AIR_LEFT_90, velocity_yaw - 90.f);
+		set_candidate(RESOLVER_CANDIDATE_AIR_RIGHT_90, velocity_yaw + 90.f);
+	}
+
+	// Keep last-moving candidates separate from current-LBY candidates.
+	const bool moving_record_valid = data->m_walk_record.m_sim_time > 0.f
+		&& data->m_walk_record.m_player == data->m_player
+		&& data->m_walk_record.m_spawn_time == record->m_spawn_time
+		&& (data->m_walk_record.m_origin - record->m_origin).length() <= 128.f;
+	if (moving_record_valid) {
+		set_candidate(RESOLVER_CANDIDATE_LAST_MOVING_LBY, data->m_walk_record.m_network_body);
+		set_candidate(RESOLVER_CANDIDATE_LAST_MOVING_LBY_OPPOSITE,
+			data->m_walk_record.m_network_body + 180.f);
+	}
+
+	unsigned int total_attempts = 0;
+	for (const auto& stats : data->m_candidate_stats)
+		total_attempts += stats.m_hits + stats.m_misses + stats.m_ambiguous;
+
+	const int rotation = data->m_shots % RESOLVER_CANDIDATE_COUNT;
+	int best_candidate = -1;
+	float best_score = std::numeric_limits<float>::lowest();
+
+	for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
+		if (!valid[candidate])
+			continue;
+
+		const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
+		const unsigned int confirmed = stats.m_hits + stats.m_misses;
+		const unsigned int attempts = confirmed + stats.m_ambiguous;
+		const float hit_rate = (float)(stats.m_hits + 1) / (float)(confirmed + 2);
+		const float explore = 0.35f * std::sqrt(
+			std::log((float)total_attempts + 2.f) / (float)(attempts + 1));
+		float evidence = 0.f;
+
+		if (record->m_has_angle_history && record->m_sim_tick_delta > 0
+			&& record->m_sim_tick_delta <= 16) {
+			if (candidate == RESOLVER_CANDIDATE_CURRENT_LBY
+				&& std::fabs(record->m_lby_delta) >= 35.f)
+				evidence += 0.75f;
+			if (candidate == RESOLVER_CANDIDATE_CURRENT_EYE
+				&& std::fabs(record->m_eye_yaw_delta) <= 15.f)
+				evidence += 0.20f;
+			if (candidate == RESOLVER_CANDIDATE_PREVIOUS_EYE
+				&& std::fabs(record->m_eye_yaw_delta) >= 45.f
+				&& std::fabs(record->m_lby_delta) < 15.f)
+				evidence += 0.25f;
+			if (candidate == RESOLVER_CANDIDATE_PREVIOUS_LBY
+				&& std::fabs(record->m_lby_delta) < 15.f)
+				evidence += 0.10f;
+		}
+
+		// The independent spotted observation is the primary prior, weighted by recency
+		// and consistency in the per-player history ring.
+		if (candidate == RESOLVER_CANDIDATE_SPOTTED_FOOTYAW)
+			evidence += 1.50f * record->m_spotted_foot_yaw_confidence;
+
+		// Local animstate is intentionally weaker and is never labelled server data.
+		if (candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE)
+			evidence += 0.12f;
+
+		// Preserve each legacy mode's baseline as an explicit prior.
+		if (candidate == RESOLVER_CANDIDATE_CURRENT_LBY
+			&& (record->m_mode == Modes::RESOLVE_WALK || record->m_mode == Modes::RESOLVE_BODY))
+			evidence += 0.35f;
+		if (candidate == RESOLVER_CANDIDATE_LAST_MOVING_LBY
+			&& (record->m_mode == Modes::RESOLVE_STOPPED_MOVING
+				|| record->m_mode == Modes::RESOLVE_STAND1))
+			evidence += 0.35f;
+		if (record->m_mode == Modes::RESOLVE_AIR) {
+			const int legacy_air = RESOLVER_CANDIDATE_AIR_OPPOSITE + (data->m_shots % 3);
+			if (candidate == legacy_air)
+				evidence += 0.35f;
+		}
+		if (std::fabs(math::NormalizedAngle(yaws[candidate] - legacy_yaw)) <= 3.f)
+			evidence += 0.18f;
+
+		const int tie_rank = (candidate - rotation + RESOLVER_CANDIDATE_COUNT)
+			% RESOLVER_CANDIDATE_COUNT;
+		const float tie_break = (float)(RESOLVER_CANDIDATE_COUNT - tie_rank) * 0.0001f;
+		const float score = hit_rate + explore + evidence + tie_break;
+		scores[candidate] = score;
+		if (score > best_score) {
+			best_score = score;
+			best_candidate = candidate;
+		}
+	}
+
+	if (best_candidate < 0)
+		return;
+
+	record->m_resolver_candidate = best_candidate;
+	record->m_resolver_source = best_candidate;
+	record->m_eye_angles.y = yaws[best_candidate];
+
+	const ResolverCandidateStats& picked = data->m_candidate_stats[best_candidate];
+	const unsigned int confirmed = picked.m_hits + picked.m_misses;
+	if (best_candidate == RESOLVER_CANDIDATE_SPOTTED_FOOTYAW)
+		record->m_resolver_confidence = record->m_spotted_foot_yaw_confidence;
+	else if (best_candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE)
+		record->m_resolver_confidence = 0.25f;
+	else
+		record->m_resolver_confidence =
+			(float)(picked.m_hits + 1) / (float)(confirmed + 2);
+
+	if (g_menu.main.aimbot.resolver_file_log.get()) {
+		static const char* names[RESOLVER_CANDIDATE_COUNT] = {
+			"current_lby", "previous_lby", "current_eye", "previous_eye",
+			"away", "away_opposite", "away_left_110", "away_right_110",
+			"spotted_server_footyaw", "client_animstate_fallback",
+			"air_velocity_opposite", "air_velocity_left_90", "air_velocity_right_90",
+			"last_moving_lby", "last_moving_lby_opposite"
+		};
+		std::ostringstream details;
+		details << "CANDIDATES idx=" << (data->m_player ? data->m_player->index() : 0)
+			<< " mode=" << (int)record->m_mode << " sim_tick=" << record->m_sim_tick
+			<< " picked=" << best_candidate << " name=" << names[best_candidate]
+			<< " spotted_age=" << record->m_spotted_foot_yaw_age
+			<< " spotted_conf=" << record->m_spotted_foot_yaw_confidence;
+		for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
+			const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
+			details << " | c" << candidate << "=" << names[candidate]
+				<< " valid=" << (valid[candidate] ? 1 : 0);
+			if (valid[candidate])
+				details << " yaw=" << std::fixed << std::setprecision(1) << yaws[candidate]
+					<< " score=" << std::setprecision(3) << scores[candidate];
+			details << " H/M/A=" << stats.m_hits << "/" << stats.m_misses
+				<< "/" << stats.m_ambiguous;
+		}
+		resolver_debug::Log(details.str());
+	}
+
+	if (g_menu.main.aimbot.resolver_debug.get()) {
+		g_cl.print(
+			"resolver-adaptive idx=%d mode=%d candidate=%d yaw=%.2f confidence=%.2f "
+			"hits=%u misses=%u ambiguous=%u spotted_age=%.2f spotted_conf=%.2f animstate_fallback=%d\n",
+			data->m_player ? data->m_player->index() : 0, (int)record->m_mode,
+			best_candidate, record->m_eye_angles.y, record->m_resolver_confidence,
+			picked.m_hits, picked.m_misses, picked.m_ambiguous,
+			record->m_spotted_foot_yaw_age, record->m_spotted_foot_yaw_confidence,
+			best_candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE ? 1 : 0);
+	}
 }
 
 void Resolver::ResolveWalk( AimPlayer* data, LagRecord* record ) {
@@ -355,170 +555,16 @@ void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
 		}
 	}
 
-	// No known recent movement record: rank candidate angles from network history
-	// and confirmed shot feedback for this specific enemy.
+	// Keep the original stand sequence as the fallback / legacy baseline.
 	record->m_mode = Modes::RESOLVE_STAND2;
-
-	if (g_menu.main.aimbot.adaptive_resolver.get()
-		&& record->m_has_angle_history && data->m_records.size() >= 2) {
-		LagRecord* previous = data->m_records[1].get();
-		const bool previous_valid = previous && !previous->dormant()
-			&& previous->m_player == data->m_player;
-
-		if (previous_valid) {
-			const float candidates[RESOLVER_CANDIDATE_COUNT] = {
-				record->m_network_body,              // 0: current received LBY
-				previous->m_network_body,            // 1: previous received LBY
-				record->m_network_eye_angles.y,      // 2: current received eye yaw
-				previous->m_network_eye_angles.y,    // 3: previous received eye yaw
-				away,                                // 4: away
-				away + 180.f,                        // 5: away + 180
-				away + 110.f,                        // 6: away + 110
-				away - 110.f,                         // 7: away - 110
-				record->m_has_spotted_foot_yaw
-					? record->m_spotted_foot_yaw
-					: record->m_network_eye_angles.y // 8: fresh server-reported foot yaw
-			};
-
-			unsigned int total_attempts = 0;
-			for (const auto& stats : data->m_stand_stats)
-				total_attempts += stats.m_hits + stats.m_misses + stats.m_ambiguous;
-
-			int best_candidate = data->m_stand_index2 % RESOLVER_CANDIDATE_COUNT;
-			float best_score = -std::numeric_limits<float>::max();
-			float candidate_scores[RESOLVER_CANDIDATE_COUNT]{};
-
-			for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
-				const ResolverCandidateStats& stats = data->m_stand_stats[candidate];
-				const unsigned int confirmed = stats.m_hits + stats.m_misses;
-				const unsigned int attempts = confirmed + stats.m_ambiguous;
-
-				// Only confirmed hits/misses affect estimated hit rate. Ambiguous
-				// impact rays reduce repeat selection and encourage trying other candidates.
-				const float hit_rate = (float)(stats.m_hits + 1) / (float)(confirmed + 2);
-				const float explore = 0.35f * std::sqrt(
-					std::log((float)total_attempts + 2.f) / (float)(attempts + 1));
-				float evidence = 0.f;
-
-				// Candidate 8 is unavailable unless a recent spotted-entity message
-				// supplied a server-reported absolute/foot yaw for this enemy.
-				if (candidate == 8 && !record->m_has_spotted_foot_yaw) {
-					candidate_scores[candidate] = -1000000.f;
-					continue;
-				}
-
-				// Recent, well-spaced observations influence the prior.
-				if (record->m_sim_tick_delta > 0 && record->m_sim_tick_delta <= 16) {
-					if (candidate == 0 && std::fabs(record->m_lby_delta) >= 35.f)
-						evidence += 0.75f;
-
-					if (candidate == 2 && std::fabs(record->m_eye_yaw_delta) <= 15.f)
-						evidence += 0.20f;
-
-					if (candidate == 3 && std::fabs(record->m_eye_yaw_delta) >= 45.f
-						&& std::fabs(record->m_lby_delta) < 15.f)
-						evidence += 0.25f;
-
-					if (candidate == 1 && std::fabs(record->m_lby_delta) < 15.f)
-						evidence += 0.10f;
-				}
-
-				// A fresh spotted yaw is an independent server observation, not an
-				// eye-angle netvar. Give it a meaningful but non-absolute prior.
-				if (candidate == 8 && record->m_has_spotted_foot_yaw)
-					evidence += 0.40f;
-
-				// Deterministic tie-break keeps exploration reproducible.
-				const int rotation = data->m_stand_index2 % RESOLVER_CANDIDATE_COUNT;
-				const int tie_rank = (candidate - rotation + RESOLVER_CANDIDATE_COUNT)
-					% RESOLVER_CANDIDATE_COUNT;
-				const float tie_break = (float)(RESOLVER_CANDIDATE_COUNT - tie_rank) * 0.0001f;
-
-				const float score = hit_rate + explore + evidence + tie_break;
-				candidate_scores[candidate] = score;
-				if (score > best_score) {
-					best_score = score;
-					best_candidate = candidate;
-				}
-			}
-
-			record->m_resolver_candidate = best_candidate;
-			record->m_eye_angles.y = candidates[best_candidate];
-
-			if (g_menu.main.aimbot.resolver_file_log.get()) {
-				std::ostringstream details;
-				details << "CANDIDATES idx=" << (data->m_player ? data->m_player->index() : 0)
-					<< " sim_tick=" << record->m_sim_tick << " picked=" << best_candidate;
-				for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
-					const ResolverCandidateStats& stats = data->m_stand_stats[candidate];
-					details << " | c" << candidate
-						<< " yaw=" << std::fixed << std::setprecision(1) << candidates[candidate]
-						<< " score=" << std::setprecision(3) << candidate_scores[candidate]
-						<< " H/M/A=" << stats.m_hits << "/" << stats.m_misses << "/" << stats.m_ambiguous;
-				}
-				resolver_debug::Log(details.str());
-			}
-
-			if (g_menu.main.aimbot.resolver_debug.get()) {
-				const ResolverCandidateStats& stats = data->m_stand_stats[best_candidate];
-				g_cl.print(
-					"resolver-adaptive idx=%d candidate=%d yaw=%.2f hits=%u misses=%u ambiguous=%u confirmed=%u score=%.3f "
-					"eye_delta=%.2f lby_delta=%.2f sim_delta=%d\n",
-					data->m_player ? data->m_player->index() : 0,
-					best_candidate,
-					record->m_eye_angles.y,
-					stats.m_hits,
-					stats.m_misses,
-					stats.m_ambiguous,
-					stats.m_hits + stats.m_misses,
-					best_score,
-					record->m_eye_yaw_delta,
-					record->m_lby_delta,
-					record->m_sim_tick_delta
-				);
-			}
-
-			return;
-		}
-	}
-
-	// When angle history is not available, a fresh spotted-entity update is
-	// still a server-reported foot-yaw observation and is preferable to guessing.
-	if (record->m_has_spotted_foot_yaw) {
-		record->m_resolver_candidate = 8;
-		record->m_eye_angles.y = record->m_spotted_foot_yaw;
-		return;
-	}
-
-	// Fall back to the original six-way sequence until history is available.
-	switch( data->m_stand_index2 % 6 ) {
-
-	case 0:
-		record->m_eye_angles.y = away + 180.f;
-		break;
-
-	case 1:
-		record->m_eye_angles.y = record->m_body;
-		break;
-
-	case 2:
-		record->m_eye_angles.y = record->m_body + 180.f;
-		break;
-
-	case 3:
-		record->m_eye_angles.y = record->m_body + 110.f;
-		break;
-
-	case 4:
-		record->m_eye_angles.y = record->m_body - 110.f;
-		break;
-
-	case 5:
-		record->m_eye_angles.y = away;
-		break;
-
-	default:
-		break;
+	switch (data->m_stand_index2 % 6) {
+	case 0: record->m_eye_angles.y = away + 180.f; break;
+	case 1: record->m_eye_angles.y = record->m_body; break;
+	case 2: record->m_eye_angles.y = record->m_body + 180.f; break;
+	case 3: record->m_eye_angles.y = record->m_body + 110.f; break;
+	case 4: record->m_eye_angles.y = record->m_body - 110.f; break;
+	case 5: record->m_eye_angles.y = away; break;
+	default: break;
 	}
 }
 

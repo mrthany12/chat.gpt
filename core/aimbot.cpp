@@ -2,6 +2,142 @@
 
 Aimbot g_aimbot{ };
 
+void AimPlayer::ClearSpottedFootYawSnapshot(std::uint64_t generation) {
+	m_spotted_foot_yaw = 0.f;
+	m_spotted_foot_yaw_time = 0.f;
+	m_spotted_foot_yaw_tick = 0;
+	m_spotted_foot_yaw_server_tick = 0;
+	m_spotted_foot_yaw_origin = {};
+	m_has_spotted_foot_yaw = false;
+	m_spotted_snapshot_generation = generation;
+}
+
+void AimPlayer::ClearSpottedFootYawHistory() {
+	for (auto& sample : m_spotted_history)
+		sample = SpottedFootYawSample{};
+	m_spotted_history_head = 0;
+	m_spotted_history_count = 0;
+}
+
+void AimPlayer::ClearSpottedFootYaw() {
+	ClearSpottedFootYawSnapshot();
+	ClearSpottedFootYawHistory();
+	m_spotted_owner = nullptr;
+	m_spotted_owner_spawn = 0.f;
+}
+
+void AimPlayer::ValidateSpottedOwner(Player* player) {
+	if (!player)
+		return;
+
+	const float spawn_time = player->m_flSpawnTime();
+	const bool owner_changed = m_spotted_owner && m_spotted_owner != player;
+	const bool life_changed = m_spotted_owner
+		&& std::fabs(m_spotted_owner_spawn - spawn_time) > 0.001f;
+
+	if (owner_changed || life_changed) {
+		ClearSpottedFootYawHistory();
+		ClearSpottedFootYawSnapshot(m_spotted_snapshot_generation);
+	}
+
+	m_spotted_owner = player;
+	m_spotted_owner_spawn = spawn_time;
+}
+
+void AimPlayer::AddSpottedFootYaw(Player* player, float yaw, const vec3_t& origin,
+	float receive_time, int client_tick, int server_tick, std::uint64_t generation) {
+	if (!player)
+		return;
+
+	ValidateSpottedOwner(player);
+
+	SpottedFootYawSample& sample = m_spotted_history[m_spotted_history_head];
+	sample.m_player = player;
+	sample.m_spawn_time = player->m_flSpawnTime();
+	sample.m_receive_time = receive_time;
+	sample.m_client_tick = client_tick;
+	sample.m_server_tick = server_tick;
+	sample.m_yaw = math::NormalizedAngle(yaw);
+	sample.m_origin = origin;
+	sample.m_generation = generation;
+	sample.m_valid = true;
+
+	m_spotted_history_head = (m_spotted_history_head + 1) % RESOLVER_SPOTTED_HISTORY_SIZE;
+	m_spotted_history_count = std::min(m_spotted_history_count + 1, RESOLVER_SPOTTED_HISTORY_SIZE);
+
+	m_spotted_foot_yaw = sample.m_yaw;
+	m_spotted_foot_yaw_time = receive_time;
+	m_spotted_foot_yaw_tick = client_tick;
+	m_spotted_foot_yaw_server_tick = server_tick;
+	m_spotted_foot_yaw_origin = origin;
+	m_has_spotted_foot_yaw = true;
+	m_spotted_snapshot_generation = generation;
+}
+
+bool AimPlayer::GetLatestSpottedFootYaw(Player* player, float spawn_time, const vec3_t& origin,
+	float now, float& yaw, float& age, float& confidence, int& client_tick,
+	int& server_tick, std::uint64_t& generation) const {
+	const SpottedFootYawSample* latest = nullptr;
+
+	for (std::size_t i = 0; i < m_spotted_history_count; ++i) {
+		const std::size_t index =
+			(m_spotted_history_head + RESOLVER_SPOTTED_HISTORY_SIZE - 1 - i)
+			% RESOLVER_SPOTTED_HISTORY_SIZE;
+		const SpottedFootYawSample& sample = m_spotted_history[index];
+		if (!sample.m_valid || sample.m_player != player
+			|| std::fabs(sample.m_spawn_time - spawn_time) > 0.001f)
+			continue;
+
+		const float sample_age = now - sample.m_receive_time;
+		if (sample_age < 0.f || sample_age > RESOLVER_SPOTTED_FOOTYAW_MAX_AGE)
+			continue;
+		if ((sample.m_origin - origin).length() > RESOLVER_SPOTTED_FOOTYAW_MAX_ORIGIN_DELTA)
+			continue;
+
+		latest = &sample;
+		age = sample_age;
+		break;
+	}
+
+	if (!latest)
+		return false;
+
+	float deviation_sum = 0.f;
+	int consistency_samples = 0;
+	for (std::size_t i = 0; i < m_spotted_history_count && consistency_samples < 3; ++i) {
+		const std::size_t index =
+			(m_spotted_history_head + RESOLVER_SPOTTED_HISTORY_SIZE - 1 - i)
+			% RESOLVER_SPOTTED_HISTORY_SIZE;
+		const SpottedFootYawSample& sample = m_spotted_history[index];
+		if (!sample.m_valid || sample.m_player != player
+			|| std::fabs(sample.m_spawn_time - spawn_time) > 0.001f)
+			continue;
+
+		const float sample_age = now - sample.m_receive_time;
+		if (sample_age < 0.f || sample_age > RESOLVER_SPOTTED_FOOTYAW_MAX_AGE)
+			continue;
+		if ((sample.m_origin - latest->m_origin).length()
+			> RESOLVER_SPOTTED_FOOTYAW_MAX_ORIGIN_DELTA)
+			continue;
+
+		deviation_sum += std::fabs(math::NormalizedAngle(sample.m_yaw - latest->m_yaw));
+		++consistency_samples;
+	}
+
+	const float mean_deviation = consistency_samples
+		? deviation_sum / (float)consistency_samples : 0.f;
+	const float consistency = std::max(0.f, 1.f - std::min(mean_deviation / 90.f, 1.f));
+	const float age_weight = std::max(0.f,
+		1.f - age / RESOLVER_SPOTTED_FOOTYAW_MAX_AGE);
+
+	yaw = latest->m_yaw;
+	confidence = age_weight * (0.65f + 0.35f * consistency);
+	client_tick = latest->m_client_tick;
+	server_tick = latest->m_server_tick;
+	generation = latest->m_generation;
+	return true;
+}
+
 void AimPlayer::UpdateAnimations(LagRecord* record) {
 	CCSGOPlayerAnimState* state = m_player->m_PlayerAnimState();
 	if (!state)
@@ -20,6 +156,12 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 		// note new spawn time.
 		m_spawn = m_player->m_flSpawnTime();
 	}
+
+	// Capture local client animstate yaw before simulating this historical record.
+	// It is explicitly a low-confidence fallback, not a server-reported foot yaw.
+	record->m_has_client_anim_foot_yaw = std::isfinite(state->m_goal_feet_yaw);
+	if (record->m_has_client_anim_foot_yaw)
+		record->m_client_anim_foot_yaw = math::NormalizedAngle(state->m_goal_feet_yaw);
 
 	// backup curtime.
 	float curtime = g_csgo.m_globals->m_curtime;
@@ -42,6 +184,12 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	backup.m_duck = m_player->m_flDuckAmount();
 	backup.m_body = m_player->m_flLowerBodyYawTarget();
 	backup.m_eye_angles = m_player->m_angEyeAngles();
+	backup.m_abs_angles = m_player->GetAbsAngles();
+	backup.m_abs_rotation = m_player->m_angAbsRotation();
+	backup.m_rotation = m_player->m_angRotation();
+	backup.m_network_angles = m_player->m_angNetworkAngles();
+	backup.m_client_side_animation = m_player->m_bClientSideAnimation();
+	std::memcpy(&backup.m_anim_state, state, sizeof(*state));
 	m_player->GetAnimLayers(backup.m_layers);
 
 	// is player a bot?
@@ -214,10 +362,18 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	m_player->m_flLowerBodyYawTarget() = backup.m_body;
 	m_player->m_angEyeAngles() = backup.m_eye_angles;
 	m_player->SetAbsOrigin(backup.m_abs_origin);
+	m_player->SetAbsAngles(backup.m_abs_angles);
+	m_player->m_angAbsRotation() = backup.m_abs_rotation;
+	m_player->m_angRotation() = backup.m_rotation;
+	m_player->m_angNetworkAngles() = backup.m_network_angles;
 	m_player->SetAnimLayers(backup.m_layers);
+	m_player->m_bClientSideAnimation() = backup.m_client_side_animation;
 
-	// IMPORTANT: do not restore poses here, since we want to preserve them for rendering.
-	// also dont restore the render angles which indicate the model rotation.
+	// Restore animstate internals after preserving the simulated record's poses and abs angle.
+	std::memcpy(state, &backup.m_anim_state, sizeof(*state));
+
+	// Poses remain on the entity for rendering; record->m_poses and record->m_abs_ang
+	// already hold the simulated values used to construct this historical record.
 
 	// restore globals.
 	g_csgo.m_globals->m_curtime = curtime;
@@ -234,7 +390,12 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		|| g_menu.main.aimbot.resolver_overlay.get()
 		|| g_menu.main.aimbot.resolver_file_log.get();
 
-	bool reset = (!angle_history_enabled || player->m_lifeState() == LIFE_DEAD || !player->enemy(g_cl.m_local));
+	ValidateSpottedOwner(player);
+	const bool invalid_life = player->m_lifeState() == LIFE_DEAD || !player->enemy(g_cl.m_local);
+	if (invalid_life)
+		ClearSpottedFootYaw();
+
+	bool reset = (!angle_history_enabled || invalid_life);
 	bool disable = (!reset && !g_cl.m_processing);
 
 	// if this happens, delete all the lagrecords.
@@ -256,8 +417,7 @@ void AimPlayer::OnNetUpdate(Player* player) {
 	// update player ptr if required.
 	// reset player if changed.
 	if (m_player != player) {
-		if (m_player)
-			ClearSpottedFootYaw();
+		// ValidateSpottedOwner already discards ring entries on a reused entity slot.
 		m_records.clear();
 		ResetResolverStats();
 		m_stand_index = 0;
@@ -270,8 +430,7 @@ void AimPlayer::OnNetUpdate(Player* player) {
 
 	// Reset per-life outcome learning before comparing any records from a new spawn.
 	if (m_spawn != player->m_flSpawnTime()) {
-		// Do not carry angle history or movement state across a respawn.
-		ClearSpottedFootYaw();
+		// ValidateSpottedOwner already discarded spotted samples for the new life.
 		m_records.clear();
 		m_walk_record.m_sim_time = 0.f;
 		ResetResolverStats();
@@ -334,15 +493,21 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		// mark as non dormant.
 		current->m_dormant = false;
 
-		// Snapshot only fresh server-reported foot-yaw observations. This data is
-		// independent from the eye-angle/LBY netvars and arrives less frequently.
-		if (m_has_spotted_foot_yaw && g_csgo.m_globals) {
-			current->m_spotted_foot_yaw_age = g_csgo.m_globals->m_curtime - m_spotted_foot_yaw_time;
-			current->m_has_spotted_foot_yaw =
-				current->m_spotted_foot_yaw_age >= 0.f &&
-				current->m_spotted_foot_yaw_age <= RESOLVER_SPOTTED_FOOTYAW_MAX_AGE;
-			if (current->m_has_spotted_foot_yaw)
-				current->m_spotted_foot_yaw = m_spotted_foot_yaw;
+		// Snapshot the latest fresh, nearby, same-life observation from the persistent ring.
+		// Keep receive curtime, client tick and server tick as distinct time domains.
+		float spotted_yaw = 0.f, spotted_age = -1.f, spotted_confidence = 0.f;
+		int spotted_client_tick = 0, spotted_server_tick = 0;
+		std::uint64_t spotted_generation = 0;
+		if (g_csgo.m_globals && GetLatestSpottedFootYaw(player, current->m_spawn_time,
+			current->m_origin, g_csgo.m_globals->m_curtime, spotted_yaw, spotted_age,
+			spotted_confidence, spotted_client_tick, spotted_server_tick, spotted_generation)) {
+			current->m_has_spotted_foot_yaw = true;
+			current->m_spotted_foot_yaw = spotted_yaw;
+			current->m_spotted_foot_yaw_age = spotted_age;
+			current->m_spotted_foot_yaw_confidence = spotted_confidence;
+			current->m_spotted_foot_yaw_client_tick = spotted_client_tick;
+			current->m_spotted_foot_yaw_server_tick = spotted_server_tick;
+			current->m_spotted_foot_yaw_generation = spotted_generation;
 		}
 
 
@@ -418,11 +583,22 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				) +
 				tfm::format(
 					"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d "
-					"candidate_H/M/A=%u/%u/%u foot_yaw=%.2f foot_age=%.2f",
+					"candidate_H/M/A=%u/%u/%u spotted_yaw=%.2f spotted_age=%.2f spotted_conf=%.2f "
+					"spotted_server_tick=%d spotted_client_tick=%d spotted_gen=%llu animstate_yaw=%.2f animstate_valid=%d "
+					"ring_count=%zu source=%d confidence=%.2f",
 					current->m_eye_angles.x, current->m_eye_angles.y, (int)current->m_mode,
 					candidate, current->m_has_angle_history ? 1 : 0, hits, misses, ambiguous,
 					current->m_has_spotted_foot_yaw ? current->m_spotted_foot_yaw : 0.f,
-					current->m_spotted_foot_yaw_age
+					current->m_spotted_foot_yaw_age,
+					current->m_spotted_foot_yaw_confidence,
+					current->m_spotted_foot_yaw_server_tick,
+					current->m_spotted_foot_yaw_client_tick,
+					(unsigned long long)current->m_spotted_foot_yaw_generation,
+					current->m_client_anim_foot_yaw,
+					current->m_has_client_anim_foot_yaw ? 1 : 0,
+					m_spotted_history_count,
+					current->m_resolver_source,
+					current->m_resolver_confidence
 				);
 
 			resolver_debug::Log(angle_log);
@@ -433,7 +609,8 @@ void AimPlayer::OnNetUpdate(Player* player) {
 		if (g_menu.main.aimbot.resolver_debug.get()) {
 			g_cl.print(
 				"angle-final idx=%d sim_tick=%d raw_pitch=%.2f raw_yaw=%.2f raw_lby=%.2f "
-				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d\n",
+				"resolved_pitch=%.2f resolved_yaw=%.2f mode=%d candidate=%d history=%d source=%d confidence=%.2f "
+				"spotted_age=%.2f animstate_yaw=%.2f\n",
 				player->index(),
 				current->m_sim_tick,
 				current->m_network_eye_angles.x,
@@ -443,7 +620,11 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				current->m_eye_angles.y,
 				(int)current->m_mode,
 				current->m_resolver_candidate,
-				current->m_has_angle_history ? 1 : 0
+				current->m_has_angle_history ? 1 : 0,
+				current->m_resolver_source,
+				current->m_resolver_confidence,
+				current->m_spotted_foot_yaw_age,
+				current->m_client_anim_foot_yaw
 			);
 		}
 
@@ -458,7 +639,8 @@ void AimPlayer::OnNetUpdate(Player* player) {
 
 void AimPlayer::OnRoundStart(Player* player) {
 	m_player = player;
-	ClearSpottedFootYaw();
+	// Round start clears the live radar snapshot, not the persistent observation ring.
+	ClearSpottedFootYawSnapshot(m_spotted_snapshot_generation);
 	m_walk_record = LagRecord{ };
 	m_shots = 0;
 	m_missed_shots = 0;

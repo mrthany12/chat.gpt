@@ -2,6 +2,8 @@
 #include <cstring>
 
 namespace {
+	std::uint64_t g_spotted_snapshot_generation = 0;
+
 	struct ProtoReader {
 		const uint8_t* m_current;
 		const uint8_t* m_end;
@@ -93,8 +95,9 @@ namespace {
 	}
 
 	void ClearSpottedFootYawSnapshot() {
+		++g_spotted_snapshot_generation;
 		for (auto& player : g_aimbot.m_players)
-			player.ClearSpottedFootYaw();
+			player.ClearSpottedFootYawSnapshot(g_spotted_snapshot_generation);
 	}
 
 	void ProcessSpottedFootYawMessage(const void* message, int size) {
@@ -134,21 +137,28 @@ namespace {
 					index > (int)g_aimbot.m_players.size() || !IsPlayerClassId(class_id))
 					continue;
 
+				Player* player = g_csgo.m_entlist->GetClientEntity< Player* >(index);
+				if (!player)
+					continue;
+
 				AimPlayer& data = g_aimbot.m_players[index - 1];
-				data.m_spotted_foot_yaw = math::NormalizedAngle((float)yaw);
-				data.m_spotted_foot_yaw_time = g_csgo.m_globals->m_curtime;
-				data.m_spotted_foot_yaw_tick = g_csgo.m_globals->m_tick_count;
-				data.m_spotted_foot_yaw_origin = vec3_t((float)(x * 4), (float)(y * 4), (float)(z * 4));
-				data.m_has_spotted_foot_yaw = true;
+				const vec3_t spotted_origin((float)(x * 4), (float)(y * 4), (float)(z * 4));
+				const int server_tick = g_csgo.m_cl ? g_csgo.m_cl->m_server_tick : 0;
+				data.AddSpottedFootYaw(player, (float)yaw, spotted_origin,
+					g_csgo.m_globals->m_curtime, g_csgo.m_globals->m_tick_count,
+					server_tick, g_spotted_snapshot_generation);
 
 				if (g_menu.main.aimbot.resolver_file_log.get()) {
 					resolver_debug::Log(tfm::format(
-						"SPOTTED_FOOTYAW idx=%d yaw=%.2f origin=(%.1f,%.1f,%.1f) tick=%d",
+						"SPOTTED_FOOTYAW idx=%d yaw=%.2f origin=(%.1f,%.1f,%.1f) client_tick=%d server_tick=%d generation=%llu ring_count=%zu",
 						index, data.m_spotted_foot_yaw,
 						data.m_spotted_foot_yaw_origin.x,
 						data.m_spotted_foot_yaw_origin.y,
 						data.m_spotted_foot_yaw_origin.z,
-						data.m_spotted_foot_yaw_tick));
+						data.m_spotted_foot_yaw_tick,
+						data.m_spotted_foot_yaw_server_tick,
+						(unsigned long long)data.m_spotted_snapshot_generation,
+						data.m_spotted_history_count));
 				}
 			}
 			else if (!reader.Skip(wire))
