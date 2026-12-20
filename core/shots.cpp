@@ -181,6 +181,8 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	// spread, a wall, or event ordering. Count it as ambiguous so exploration can
 	// move to another candidate without poisoning the confirmed hit-rate.
 	const bool pose_intersected = trace.m_entity && trace.m_entity->IsPlayer() && trace.m_entity == target;
+	shot->m_resolver_pose_checked = true;
+	shot->m_resolver_pose_intersected = pose_intersected;
 	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_ambiguous_recorded
 		&& !shot->m_resolver_hit_recorded) {
 		data->RecordResolverAmbiguous(shot->m_resolver_candidate);
@@ -201,16 +203,8 @@ void Shots::OnImpact( IGameEvent *evt ) {
 		shot->m_record->m_eye_angles.y, pos.x, pos.y, pos.z
 	));
 
-	// Advance the legacy resolver sequence after every confirmed miss.
-	size_t mode = shot->m_record->m_mode;
-	if (mode == Resolver::Modes::RESOLVE_BODY)
-		++data->m_body_index;
-	else if (mode == Resolver::Modes::RESOLVE_STAND)
-		++data->m_stand_index;
-	else if (mode == Resolver::Modes::RESOLVE_STAND2)
-		++data->m_stand_index2;
-
-	++data->m_missed_shots;
+	// Do not advance miss counters on impact: player_hurt can arrive later.
+	// Shots::Update finalizes eligible pose misses after the event grace period.
 
 	// restore player to his original state.
 	backup.restore( target );
@@ -235,14 +229,67 @@ void Shots::Update() {
 		if (g_csgo.m_engine->GetPlayerInfo(shot.m_target->index(), &info))
 			name = std::string(info.m_name).substr(0, 24);
 
-		g_cl.print("MISS %s (unconfirmed; candidate=%d source=%d confidence=%.2f spotted_age=%.2f)\n",
-			name.c_str(), shot.m_resolver_candidate, shot.m_resolver_source,
-			shot.m_resolver_confidence, shot.m_resolver_spotted_age);
-		resolver_debug::Log(tfm::format(
-			"SHOT_MISS_UNCONFIRMED target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f delay=%.2f",
-			shot.m_target->index(), shot.m_resolver_candidate, shot.m_resolver_source,
-			shot.m_resolver_confidence, shot.m_resolver_spotted_age, now - shot.m_impact_time
-		));
+		AimPlayer* data = &g_aimbot.m_players[shot.m_target->index() - 1];
+		const bool candidate_miss = shot.m_target->alive()
+			&& shot.m_record
+			&& shot.m_resolver_pose_checked
+			&& !shot.m_resolver_pose_intersected;
+
+		if (candidate_miss) {
+			// The impact ray missed the exact historical pose used for this shot.
+			// Convert the pending ambiguous attempt into a miss only after the hurt
+			// event grace period has expired.
+			if (shot.m_resolver_candidate >= 0) {
+				if (shot.m_resolver_ambiguous_recorded) {
+					data->UndoResolverAmbiguous(shot.m_resolver_candidate);
+					shot.m_resolver_ambiguous_recorded = false;
+				}
+				data->RecordResolverMiss(shot.m_resolver_candidate);
+				shot.m_resolver_miss_recorded = true;
+			}
+
+			// Advance legacy miss sequences only after the outcome is finalized.
+			switch (shot.m_record->m_mode) {
+			case Resolver::Modes::RESOLVE_BODY:
+				++data->m_body_index;
+				break;
+			case Resolver::Modes::RESOLVE_STAND:
+				++data->m_stand_index;
+				break;
+			case Resolver::Modes::RESOLVE_STAND2:
+				++data->m_stand_index2;
+				break;
+			default:
+				break;
+			}
+			++data->m_missed_shots;
+			shot.m_legacy_miss_advanced = true;
+
+			g_cl.print("MISS %s (pose miss; candidate=%d source=%d confidence=%.2f)\n",
+				name.c_str(), shot.m_resolver_candidate, shot.m_resolver_source,
+				shot.m_resolver_confidence);
+			resolver_debug::Log(tfm::format(
+				"SHOT_MISS target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f delay=%.2f pose_intersected=0",
+				shot.m_target->index(), shot.m_resolver_candidate, shot.m_resolver_source,
+				shot.m_resolver_confidence, shot.m_resolver_spotted_age, now - shot.m_impact_time
+			));
+		}
+		else {
+			// No hurt alone is not sufficient evidence against a resolver candidate.
+			// Keep the attempt ambiguous when the local pose was intersected, the
+			// target is gone, or the historical-pose test was unavailable.
+			g_cl.print("MISS %s (unconfirmed; candidate=%d source=%d confidence=%.2f spotted_age=%.2f)\n",
+				name.c_str(), shot.m_resolver_candidate, shot.m_resolver_source,
+				shot.m_resolver_confidence, shot.m_resolver_spotted_age);
+			resolver_debug::Log(tfm::format(
+				"SHOT_MISS_UNCONFIRMED target=%d candidate=%d source=%d confidence=%.2f spotted_age=%.2f pose_checked=%d pose_intersected=%d target_alive=%d delay=%.2f",
+				shot.m_target->index(), shot.m_resolver_candidate, shot.m_resolver_source,
+				shot.m_resolver_confidence, shot.m_resolver_spotted_age,
+				shot.m_resolver_pose_checked ? 1 : 0,
+				shot.m_resolver_pose_intersected ? 1 : 0,
+				shot.m_target->alive() ? 1 : 0, now - shot.m_impact_time
+			));
+		}
 	}
 }
 void Shots::OnHurt( IGameEvent *evt ) {
@@ -346,6 +393,23 @@ void Shots::OnHurt( IGameEvent *evt ) {
 
 			data->RecordResolverHit(resolved_shot->m_resolver_candidate);
 		}
+
+		if (resolved_shot->m_legacy_miss_advanced && resolved_shot->m_record) {
+			switch (resolved_shot->m_record->m_mode) {
+			case Resolver::Modes::RESOLVE_BODY:
+				if (data->m_body_index > 0) --data->m_body_index;
+				break;
+			case Resolver::Modes::RESOLVE_STAND:
+				if (data->m_stand_index > 0) --data->m_stand_index;
+				break;
+			case Resolver::Modes::RESOLVE_STAND2:
+				if (data->m_stand_index2 > 0) --data->m_stand_index2;
+				break;
+			default:
+				break;
+			}
+			resolved_shot->m_legacy_miss_advanced = false;
+		}
 		resolved_shot->m_resolver_hit_recorded = true;
 		data->m_missed_shots = 0;
 
@@ -406,18 +470,9 @@ void Shots::OnHurt( IGameEvent *evt ) {
 	while ( m_hits.size( ) > 128 )
 		m_hits.pop_back( );
 
-	size_t mode = impact->m_shot->m_record->m_mode;
+	// The resolver sequence is rolled back above only when this specific shot
+	// had already been finalized as a miss after the hurt-event grace period.
 
-	// if we miss a shot on body update.
-	// we can chose to stop shooting at them.
-	if ( mode == Resolver::Modes::RESOLVE_BODY && data->m_body_index > 0 )
-		--data->m_body_index;
-
-	else if ( mode == Resolver::Modes::RESOLVE_STAND && data->m_stand_index > 0 )
-		--data->m_stand_index;
-
-	else if ( mode == Resolver::Modes::RESOLVE_STAND2 && data->m_stand_index2 > 0 )
-		--data->m_stand_index2;
 
 	// if we hit head
 	// shoot at this 5 more times.
