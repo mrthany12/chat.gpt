@@ -56,7 +56,7 @@ enum ResolverCandidateId : int {
 
 constexpr int RESOLVER_CANDIDATE_COUNT = 15;
 constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_AGE = 1.5f;
-constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_ORIGIN_DELTA = 256.f;
+constexpr float RESOLVER_SPOTTED_FOOTYAW_MAX_ORIGIN_DELTA = 512.f;
 constexpr size_t RESOLVER_SPOTTED_HISTORY_SIZE = 128;
 
 struct SpottedFootYawSample {

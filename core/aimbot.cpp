@@ -314,6 +314,10 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	// // lagged too much.
 	// bool fake = !bot && scale < 0.5f;
 
+	// Preserve reconstructed animation flags separately from raw network flags.
+	// ResolveMode must use the same ground state that the animation simulation used.
+	record->m_resolver_flags = m_player->m_fFlags();
+
 	// Either legacy anti-aim correction or the explicit adaptive checkbox enables
 	// resolver processing. This lets "adaptive resolver" work independently.
 	bool fake = !bot && (g_menu.main.aimbot.correct.get()

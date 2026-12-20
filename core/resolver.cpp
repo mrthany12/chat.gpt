@@ -175,7 +175,7 @@ void Resolver::SetMode( LagRecord* record ) {
 	float speed = record->m_anim_velocity.length( );
 
 	// if on ground, moving, and not fakewalking.
-	if( ( record->m_flags & FL_ONGROUND ) && speed > 0.1f && !record->m_fake_walk )
+	if( ( record->m_resolver_flags & FL_ONGROUND ) && speed > 0.1f && !record->m_fake_walk )
 		record->m_mode = Modes::RESOLVE_WALK;
 
 	// if on ground, not moving or fakewalking.
@@ -305,6 +305,20 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			data->m_walk_record.m_network_body + 180.f);
 	}
 
+	// A large eye-yaw change over a short simulation interval with stable LBY is
+	// a rapid-yaw signature. Do not double-reward the legacy WALK/LBY guess here.
+	const float tick_interval = g_csgo.m_globals ? g_csgo.m_globals->m_interval : 0.f;
+	const float eye_yaw_rate = record->m_has_angle_history && tick_interval > 0.f
+		&& record->m_sim_tick_delta > 0
+		? std::fabs(record->m_eye_yaw_delta) /
+			((float)record->m_sim_tick_delta * tick_interval)
+		: 0.f;
+	const bool rapid_eye_yaw = record->m_has_angle_history
+		&& record->m_sim_tick_delta > 0 && record->m_sim_tick_delta <= 16
+		&& std::fabs(record->m_eye_yaw_delta) >= 45.f
+		&& std::fabs(record->m_lby_delta) < 15.f
+		&& eye_yaw_rate >= 180.f;
+
 	unsigned int total_attempts = 0;
 	for (const auto& stats : data->m_candidate_stats)
 		total_attempts += stats.m_hits + stats.m_misses + stats.m_ambiguous;
@@ -336,7 +350,7 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			if (candidate == RESOLVER_CANDIDATE_PREVIOUS_EYE
 				&& std::fabs(record->m_eye_yaw_delta) >= 45.f
 				&& std::fabs(record->m_lby_delta) < 15.f)
-				evidence += 0.25f;
+				evidence += rapid_eye_yaw ? 0.45f : 0.25f;
 			if (candidate == RESOLVER_CANDIDATE_PREVIOUS_LBY
 				&& std::fabs(record->m_lby_delta) < 15.f)
 				evidence += 0.10f;
@@ -352,7 +366,7 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			evidence += 0.12f;
 
 		// Preserve each legacy mode's baseline as an explicit prior.
-		if (candidate == RESOLVER_CANDIDATE_CURRENT_LBY
+		if (candidate == RESOLVER_CANDIDATE_CURRENT_LBY && !rapid_eye_yaw
 			&& (record->m_mode == Modes::RESOLVE_WALK || record->m_mode == Modes::RESOLVE_BODY))
 			evidence += 0.35f;
 		if (candidate == RESOLVER_CANDIDATE_LAST_MOVING_LBY
@@ -367,7 +381,7 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 		// In the legacy STAND2 sequence, the first angle is away + 180.
 		// Rewarding a candidate merely for matching that same fallback feeds the
 		// legacy choice back into the adaptive score and pins away_opposite.
-		if (candidate != RESOLVER_CANDIDATE_AWAY_OPPOSITE
+		if (!rapid_eye_yaw && candidate != RESOLVER_CANDIDATE_AWAY_OPPOSITE
 			&& std::fabs(math::NormalizedAngle(yaws[candidate] - legacy_yaw)) <= 3.f)
 			evidence += 0.18f;
 
@@ -412,7 +426,11 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			<< " mode=" << (int)record->m_mode << " sim_tick=" << record->m_sim_tick
 			<< " picked=" << best_candidate << " name=" << names[best_candidate]
 			<< " spotted_age=" << record->m_spotted_foot_yaw_age
-			<< " spotted_conf=" << record->m_spotted_foot_yaw_confidence;
+			<< " spotted_conf=" << record->m_spotted_foot_yaw_confidence
+			<< " eye_yaw_rate=" << std::fixed << std::setprecision(1) << eye_yaw_rate
+			<< " rapid_eye_yaw=" << (rapid_eye_yaw ? 1 : 0)
+			<< " raw_flags=" << record->m_flags
+			<< " resolver_flags=" << record->m_resolver_flags;
 		for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
 			const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
 			details << " | c" << candidate << "=" << names[candidate]

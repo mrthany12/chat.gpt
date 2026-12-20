@@ -56,6 +56,8 @@ public:
 	float  m_old_sim_time;
 	float  m_spawn_time;
 	int    m_flags;
+	// Ground state reconstructed from animation history for resolver mode selection.
+	int    m_resolver_flags;
 	vec3_t m_origin;
 	vec3_t m_old_origin;
 	vec3_t m_velocity;
@@ -126,6 +128,7 @@ public:
 	// default ctor.
 	__forceinline LagRecord( ) :
 		m_lag{},
+		m_resolver_flags{},
 		m_spawn_time{},
 		m_setup{ false },
 		m_bones{},
@@ -227,6 +230,7 @@ public:
 		m_lby_updated       = false;
 		m_resolver_candidate = -1;
 		m_pred_flags    = m_flags  = player->m_fFlags( );
+		m_resolver_flags = m_flags;
 		m_pred_origin   = m_origin = player->m_vecOrigin( );
 		m_old_origin    = player->m_vecOldOrigin( );
 		m_eye_angles    = player->m_angEyeAngles( );
