@@ -53,6 +53,7 @@ public:
 	void IdealPitch( );
 	void AntiAimPitch( );
 	void AutoDirection( );
+	float FindFreestandGap( );
 	void GetAntiAimDirection( );
     bool DoEdgeAntiAim( Player *player, ang_t &out );
 	void DoRealAntiAim( );

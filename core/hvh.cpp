@@ -176,6 +176,79 @@ void HVH::AutoDirection( ) {
 	}
 }
 
+// Port of FamilyHook's FindFreestandAngle idea: sample the full yaw circle and
+// choose the angle with the largest minimum separation from known threat bearings.
+// The recovered file's original loop had a comparison that always broke on its
+// first candidate; this implementation keeps the intended maximin search.
+float HVH::FindFreestandGap( ) {
+	std::vector<float> constraints{ };
+	constraints.reserve( (size_t)g_csgo.m_globals->m_max_clients + 3 );
+
+	// Movement direction opposite to our travel.
+	const vec3_t velocity = g_cl.m_local->m_vecVelocity( );
+	if( velocity.length_2d( ) >= 30.f ) {
+		const float velocity_yaw = math::rad_to_deg( std::atan2( velocity.y, velocity.x ) );
+		constraints.push_back( math::NormalizedAngle( velocity_yaw + 180.f ) );
+	}
+
+	// Keep the current body/foot reference angles in the candidate set, as the
+	// original used its own animation record and global LBY as reference bearings.
+	const float lby = g_cl.m_local->m_flLowerBodyYawTarget( );
+	if( std::isfinite( lby ) )
+		constraints.push_back( math::NormalizedAngle( lby ) );
+
+	CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
+	if( state && std::isfinite( state->m_goal_feet_yaw ) )
+		constraints.push_back( math::NormalizedAngle( state->m_goal_feet_yaw ) );
+
+	// Add every valid enemy's bearing rather than only the closest target.
+	bool found_enemy = false;
+	for( int i{ 1 }; i <= g_csgo.m_globals->m_max_clients; ++i ) {
+		Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
+		if( !g_aimbot.IsValidTarget( player ) || player->dormant( ) )
+			continue;
+
+		const vec3_t delta = player->WorldSpaceCenter( ) - g_cl.m_local->WorldSpaceCenter( );
+		if( delta.length_sqr( ) <= 1.f )
+			continue;
+
+		ang_t bearing;
+		math::VectorAngles( delta, bearing );
+		constraints.push_back( math::NormalizedAngle( bearing.y ) );
+		found_enemy = true;
+	}
+
+	// With no visible enemy there is no useful threat gap to solve.
+	if( !found_enemy )
+		return math::NormalizedAngle( m_view - 180.f );
+
+	float best_yaw = math::NormalizedAngle( m_view - 180.f );
+	float best_gap = -1.f;
+	float best_turn = std::numeric_limits<float>::max( );
+
+	// Match the source's 3-degree sweep over [-180, 180), but calculate the
+	// nearest blocker correctly and retain the current heading on equal gaps.
+	for( int step = 0; step < 120; ++step ) {
+		const float candidate = -180.f + (float)step * 3.f;
+		float nearest_gap = 180.f;
+
+		for( const float blocked_yaw : constraints ) {
+			const float gap = std::fabs( math::NormalizedAngle( candidate - blocked_yaw ) );
+			nearest_gap = std::min( nearest_gap, gap );
+		}
+
+		const float turn = std::fabs( math::NormalizedAngle( candidate - m_view ) );
+		if( nearest_gap > best_gap + 0.001f
+			|| ( std::fabs( nearest_gap - best_gap ) <= 0.001f && turn < best_turn ) ) {
+			best_gap = nearest_gap;
+			best_turn = turn;
+			best_yaw = candidate;
+		}
+	}
+
+	return math::NormalizedAngle( best_yaw );
+}
+
 void HVH::GetAntiAimDirection( ) {
 	// edge aa.
 	if( g_menu.main.antiaim.edge.get( ) && g_cl.m_local->m_vecVelocity( ).length( ) < 320.f ) {
@@ -198,6 +271,10 @@ void HVH::GetAntiAimDirection( ) {
 		// 'static'.
 		if( m_base_angle == 1 )
 			m_view = 0.f;
+
+		// widest angular gap from nearby enemy / animation bearings.
+		else if( m_base_angle == 4 )
+			m_view = FindFreestandGap( );
 
 		// away options.
 		else {

@@ -265,7 +265,7 @@ public:
 		dir_custom_stand.AddShowCallback(callbacks::IsStandDirCustom);
 		RegisterElement(&dir_custom_stand);
 
-		base_angle_stand.setup(XOR("base angle"), XOR("base_angle_stand"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance") });
+		base_angle_stand.setup(XOR("base angle"), XOR("base_angle_stand"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance"), XOR("freestand gap") });
 		base_angle_stand.AddShowCallback(callbacks::IsAntiAimModeStand);
 		base_angle_stand.AddShowCallback(callbacks::HasStandYaw);
 		RegisterElement(&base_angle_stand);
@@ -326,7 +326,7 @@ public:
 		dir_custom_walk.AddShowCallback(callbacks::IsWalkDirCustom);
 		RegisterElement(&dir_custom_walk);
 
-		base_angle_walk.setup(XOR("base angle"), XOR("base_angle_walk"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance") });
+		base_angle_walk.setup(XOR("base angle"), XOR("base_angle_walk"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance"), XOR("freestand gap") });
 		base_angle_walk.AddShowCallback(callbacks::IsAntiAimModeWalk);
 		base_angle_walk.AddShowCallback(callbacks::WalkHasYaw);
 		RegisterElement(&base_angle_walk);
@@ -377,7 +377,7 @@ public:
 		dir_custom_air.AddShowCallback(callbacks::IsAirDirCustom);
 		RegisterElement(&dir_custom_air);
 
-		base_angle_air.setup(XOR("base angle"), XOR("base_angle_air"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance") });
+		base_angle_air.setup(XOR("base angle"), XOR("base_angle_air"), { XOR("off"), XOR("static"), XOR("away crosshair"), XOR("away distance"), XOR("freestand gap") });
 		base_angle_air.AddShowCallback(callbacks::IsAntiAimModeAir);
 		base_angle_air.AddShowCallback(callbacks::AirHasYaw);
 		RegisterElement(&base_angle_air);
