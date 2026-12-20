@@ -306,9 +306,13 @@ void Shots::OnHurt( IGameEvent *evt ) {
 		g_notify.add( out );
 	}
 
-	// Match every confirmed player_hurt event, including generic damage events
-	// for which the engine does not provide a normal hitgroup. This also works when
-	// player_hurt is delivered before bullet_impact and no ImpactRecord exists yet.
+	// Generic damage includes grenades and knife events; it does not identify a
+	// bullet-angle resolver result, so do not feed it into candidate learning.
+	if (group == HITGROUP_GENERIC)
+		return;
+
+	// Match confirmed bullet hurts directly against fired shots. This also works
+	// when player_hurt is delivered before bullet_impact and no ImpactRecord exists yet.
 	AimPlayer* data = &g_aimbot.m_players[target->index() - 1];
 	ShotRecord* resolved_shot = nullptr;
 	float best_shot_delta = std::numeric_limits<float>::max();

@@ -567,9 +567,9 @@ void AimPlayer::OnNetUpdate(Player* player) {
 			unsigned int hits = 0, misses = 0, ambiguous = 0;
 			const int candidate = current->m_resolver_candidate;
 			if (candidate >= 0 && candidate < RESOLVER_CANDIDATE_COUNT) {
-				hits = m_stand_stats[candidate].m_hits;
-				misses = m_stand_stats[candidate].m_misses;
-				ambiguous = m_stand_stats[candidate].m_ambiguous;
+				hits = m_candidate_stats[candidate].m_hits;
+				misses = m_candidate_stats[candidate].m_misses;
+				ambiguous = m_candidate_stats[candidate].m_ambiguous;
 			}
 
 			const std::string angle_log =
