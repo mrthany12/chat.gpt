@@ -49,11 +49,16 @@ public:
 	float  m_auto_last;
 	float  m_view;
 
+	float  m_twist_fake_yaw;
+	bool   m_twist_initialized;
+	size_t m_twist_mode;
+
 public:
 	void IdealPitch( );
 	void AntiAimPitch( );
 	void AutoDirection( );
 	float FindFreestandGap( );
+	void DoTwistAntiAim( );
 	void GetAntiAimDirection( );
     bool DoEdgeAntiAim( Player *player, ang_t &out );
 	void DoRealAntiAim( );

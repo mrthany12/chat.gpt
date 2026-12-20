@@ -493,6 +493,83 @@ bool HVH::DoEdgeAntiAim( Player *player, ang_t &out ) {
 	return false;
 }
 
+
+void HVH::DoTwistAntiAim( ) {
+	CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
+	if( !state || !std::isfinite( state->m_cur_feet_yaw ) )
+		return;
+
+	// Air twist uses the freestand candidate set: movement heading, foot yaw,
+	// lower-body yaw, and visible enemy bearings.
+	if( m_mode == AntiAimMode::AIR ) {
+		m_direction = FindFreestandGap( );
+		g_cl.m_cmd->m_view_angles.y = m_direction;
+		return;
+	}
+
+	float dt = state->m_update_delta;
+	if( !std::isfinite( dt ) || dt <= 0.f || dt > 0.25f )
+		dt = g_csgo.m_globals->m_interval;
+	if( !std::isfinite( dt ) || dt <= 0.f )
+		dt = 1.f / 64.f;
+
+	// The recovered implementation keeps a separate fake-animation record.
+	// This project has no such record, so maintain a local foot-yaw estimate
+	// using the same clamped-approach timing.
+	if( !m_twist_initialized || m_twist_mode != m_mode ) {
+		m_twist_fake_yaw = math::NormalizedAngle( state->m_cur_feet_yaw );
+		m_twist_initialized = true;
+		m_twist_mode = m_mode;
+	}
+
+	float speed_portion = state->m_speed / 260.f;
+	if( !std::isfinite( speed_portion ) )
+		speed_portion = 0.f;
+	speed_portion = std::clamp( speed_portion, 0.f, 1.f );
+
+	const float lby = g_cl.m_local->m_flLowerBodyYawTarget( );
+	float target = ( m_mode == AntiAimMode::STAND && std::isfinite( lby ) )
+		? lby : state->m_goal_feet_yaw;
+	if( !std::isfinite( target ) )
+		target = state->m_cur_feet_yaw;
+
+	const float max_delta = ( m_mode == AntiAimMode::STAND )
+		? dt * 100.f
+		: ( speed_portion * 20.f + 30.f ) * dt;
+
+	const float target_delta = math::NormalizedAngle( target - m_twist_fake_yaw );
+	m_twist_fake_yaw = math::NormalizedAngle(
+		m_twist_fake_yaw + std::clamp( target_delta, -max_delta, max_delta ) );
+
+	if( m_mode == AntiAimMode::STAND ) {
+		// Standing twist: ease the local foot-yaw estimate toward the LBY.
+		float offset = math::NormalizedAngle( m_twist_fake_yaw - state->m_cur_feet_yaw );
+		offset = std::clamp( offset, -60.f, 60.f );
+		g_cl.m_cmd->m_view_angles.y = math::NormalizedAngle( m_direction + offset );
+		return;
+	}
+
+	// Moving twist: use the real/fake foot-yaw separation to choose the side,
+	// add a time-scaled twist, and clamp the result around the real direction.
+	const float foot_delta = math::NormalizedAngle( m_twist_fake_yaw - state->m_cur_feet_yaw );
+	if( std::fabs( foot_delta ) <= 1.f ) {
+		g_cl.m_cmd->m_view_angles.y = math::NormalizedAngle( m_direction );
+		return;
+	}
+
+	const float real_delta = math::NormalizedAngle( m_direction - state->m_cur_feet_yaw );
+	const bool same_side = ( foot_delta <= 0.f ) == ( real_delta >= 0.f );
+	const float base = same_side ? state->m_cur_feet_yaw : m_twist_fake_yaw;
+	const float magnitude = std::copysign( ( speed_portion * 20.f + 30.f ) * dt, real_delta );
+
+	float twisted_yaw = base + magnitude;
+	const float deviation = math::NormalizedAngle( twisted_yaw - m_direction );
+	if( std::fabs( deviation ) > 60.f )
+		twisted_yaw = m_direction + std::copysign( 60.f, deviation );
+
+	g_cl.m_cmd->m_view_angles.y = math::NormalizedAngle( twisted_yaw );
+}
+
 void HVH::DoRealAntiAim( ) {
 	// if we have a yaw antaim.
 	if( m_yaw > 0 ) {
@@ -605,6 +682,10 @@ void HVH::DoRealAntiAim( ) {
 
 				// apply angle.
 				g_cl.m_cmd->m_view_angles.y = m_random_angle;
+				break;
+
+			case 5:
+				DoTwistAntiAim( );
 				break;
 
 			default:
