@@ -191,6 +191,7 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	backup.m_client_side_animation = m_player->m_bClientSideAnimation();
 	std::memcpy(&backup.m_anim_state, state, sizeof(*state));
 	m_player->GetAnimLayers(backup.m_layers);
+	m_player->GetPoseParameters(backup.m_poses);
 
 	// is player a bot?
 	bool bot = game::IsFakePlayer(m_player->index());
@@ -371,13 +372,13 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	m_player->m_angRotation() = backup.m_rotation;
 	m_player->m_angNetworkAngles() = backup.m_network_angles;
 	m_player->SetAnimLayers(backup.m_layers);
+	m_player->SetPoseParameters(backup.m_poses);
 	m_player->m_bClientSideAnimation() = backup.m_client_side_animation;
 
 	// Restore animstate internals after preserving the simulated record's poses and abs angle.
 	std::memcpy(state, &backup.m_anim_state, sizeof(*state));
 
-	// Poses remain on the entity for rendering; record->m_poses and record->m_abs_ang
-	// already hold the simulated values used to construct this historical record.
+	// The historical pose snapshot remains in record->m_poses for backtrack bone setup.
 
 	// restore globals.
 	g_csgo.m_globals->m_curtime = curtime;

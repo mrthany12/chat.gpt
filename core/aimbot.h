@@ -17,6 +17,7 @@ struct AnimationBackup_t {
 	bool                 m_client_side_animation;
 	CCSGOPlayerAnimState m_anim_state;
 	C_AnimationLayer     m_layers[ 13 ];
+	float                m_poses[ 24 ];
 };
 
 struct HitscanData_t {
