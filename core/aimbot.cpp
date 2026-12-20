@@ -935,22 +935,9 @@ void Aimbot::find() {
 				best.record = ideal;
 			}
 
-			LagRecord* last = g_resolver.FindLastRecord(t);
-			if (!last || last == ideal)
-				continue;
-
-			t->SetupHitboxes(last, true);
-			if (t->m_hitboxes.empty())
-				continue;
-
-			// rip something went wrong..
-			if (t->GetBestAimPosition(tmp_pos, tmp_damage, last) && SelectTarget(last, tmp_pos, tmp_damage)) {
-				// if we made it so far, set shit.
-				best.player = t->m_player;
-				best.pos = tmp_pos;
-				best.damage = tmp_damage;
-				best.record = last;
-			}
+			// Use the newest valid record only. Scanning the oldest valid record
+			// as a fallback can select a head position from an earlier movement
+			// update, even when a fresher record is available.
 		}
 	}
 

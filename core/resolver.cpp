@@ -49,33 +49,20 @@ namespace resolver_debug {
 
 Resolver g_resolver{};
 
-LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
-    LagRecord *first_valid, *current;
-
-	if( data->m_records.empty( ) )
+LagRecord* Resolver::FindIdealRecord(AimPlayer* data) {
+	if (data->m_records.empty())
 		return nullptr;
 
-    first_valid = nullptr;
-
-    // iterate records.
-	for( const auto &it : data->m_records ) {
-		if( it->dormant( ) || it->immune( ) || !it->valid( ) )
+	// Records are stored newest-first. Prefer the freshest valid network
+	// observation instead of jumping back to an older shot/body/walk record.
+	for (const auto& it : data->m_records) {
+		if (it->dormant() || it->immune() || !it->valid())
 			continue;
 
-        // get current record.
-        current = it.get( );
-
-        // first record that was valid, store it for later.
-        if( !first_valid )
-            first_valid = current;
-
-        // try to find a record with a shot, lby update, walking or no anti-aim.
-		if( it->m_shot || it->m_mode == Modes::RESOLVE_BODY || it->m_mode == Modes::RESOLVE_WALK || it->m_mode == Modes::RESOLVE_NONE )
-            return current;
+		return it.get();
 	}
 
-	// none found above, return the first valid record if possible.
-	return ( first_valid ) ? first_valid : nullptr;
+	return nullptr;
 }
 
 LagRecord* Resolver::FindLastRecord( AimPlayer* data ) {
