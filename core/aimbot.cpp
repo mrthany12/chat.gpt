@@ -382,7 +382,7 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 			// converged and gets very little weight.
 			float continuity = 0.2f;
 			if (m_records.size() >= 2) {
-				const LagRecord* previous = m_records[1].get();
+				LagRecord* previous = m_records[1].get();
 				if (previous && !previous->dormant() && previous->m_player == m_player
 					&& previous->m_spawn_time == record->m_spawn_time) {
 					const int gap = record->m_sim_tick - previous->m_sim_tick;
