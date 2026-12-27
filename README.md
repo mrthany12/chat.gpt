@@ -87,6 +87,49 @@ The panel and file log distinguish received network angles from resolver-mutated
 animation angles.
 Moving and airborne resolver paths retain their existing handling.
 
+### Foot-yaw sources, clustering and confidence
+
+Two independent foot-yaw observations feed the adaptive resolver, each with its own candidate
+id and its own learned hit rate:
+
+- `SPOT_SERVER` (candidate 8): the `angle_y` of `CS_UM_ProcessSpottedEntityUpdate`, stored in a
+  per-slot 128-entry history ring that keeps filling while the enemy is dormant. Weighted by age,
+  origin consistency and yaw stability. **Verify this on your server before trusting it** - see
+  "Validating the spotted yaw" below.
+- `FOOT_CLIENT_ANIM` (candidate 9): the foot yaw from a persistent *shadow* animstate advanced with
+  the raw received inputs only. `UpdateAnimations` replays each record twice from the same
+  checkpoint: once with raw inputs (this becomes the shadow state that persists), once with the
+  resolver-selected angle (this produces the stored poses and never persists). Confidence is lower
+  and drops when the shadow state has no continuous history (new life, dormancy gap).
+  Set `RESOLVER_SHADOW_ANIMSTATE` to `0` in `core/aimbot.cpp` to restore the old behaviour.
+
+Candidate scoring lives in `core/resolver_scoring.h` (no engine dependencies):
+
+- Unavailable candidates are excluded, never given a sentinel score.
+- Candidates within 6 degrees of each other merge into a cluster. The cluster is scored by its best
+  member plus a bounded bonus for members with independent support, so agreeing sources reinforce
+  each other instead of splitting exploration shots.
+- Each foot-yaw source's evidence is multiplied by its learned reliability against that enemy
+  (0.1x .. 1.5x), so a source that keeps missing loses influence automatically.
+- Exploration is damped once some candidate has proven itself, so an untried angle with no
+  supporting evidence cannot displace it after a few shots.
+- Every record stores a normalized confidence: a softmax share over exploit-only cluster scores,
+  scaled by the winner's hit rate. Exploring a weak cluster reports low confidence.
+- A shot's outcome (hit / miss / ambiguous) is credited to every candidate in the fired cluster.
+
+Logs report `foot_src=SPOT_SERVER | FOOT_CLIENT_ANIM | SPOT_SERVER+FOOT_CLIENT_ANIM | FOOT_NONE`,
+cluster size/mask, per-candidate scores, and confidence.
+
+Unit tests: `g++ -std=c++20 -Wall -Wextra -Icore tests/resolver_scoring_test.cpp -o scoring_test && ./scoring_test`
+
+### Validating the spotted yaw
+
+Nothing in this repo proves that the radar `angle_y` equals the server's foot (abs) yaw. On a
+server you control, log the server-side abs yaw of each player next to the `SPOTTED_FOOTYAW` line
+for that player (same tick) and check that they agree to within the 1-degree quantization. If
+they don't, the `SPOT_SERVER` candidate will learn a poor hit rate and be down-weighted on its own,
+but you will have wasted shots getting there.
+
 ## Changelog & Modernization Notes
 
 ### Version 2.0

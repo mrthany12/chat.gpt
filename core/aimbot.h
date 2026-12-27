@@ -134,41 +134,45 @@ public:
 	// Outcome feedback is isolated per enemy and per candidate.
 	std::array< ResolverCandidateStats, RESOLVER_CANDIDATE_COUNT > m_candidate_stats{};
 
-	__forceinline void RecordResolverHit(int candidate) {
+	// Outcomes are credited to the chosen candidate and to every candidate in its cluster
+	// (those that pointed at the same yaw), so agreeing sources learn together instead of
+	// splitting the same evidence. 'cluster_mask' is the per-shot snapshot taken at fire time.
+	template <typename Fn>
+	__forceinline void ForEachCreditedCandidate(int candidate, std::uint32_t cluster_mask, Fn&& fn) {
 		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
 			return;
 
-		++m_candidate_stats[candidate].m_hits;
+		fn(candidate);
+		for (int other = 0; other < RESOLVER_CANDIDATE_COUNT; ++other) {
+			if (other != candidate && (cluster_mask & (1u << other)))
+				fn(other);
+		}
 	}
 
-	__forceinline void RecordResolverMiss(int candidate) {
-		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
-			return;
-
-		++m_candidate_stats[candidate].m_misses;
+	__forceinline void RecordResolverHit(int candidate, std::uint32_t cluster_mask = 0) {
+		ForEachCreditedCandidate(candidate, cluster_mask, [&](int id) { ++m_candidate_stats[id].m_hits; });
 	}
 
-	__forceinline void RecordResolverAmbiguous(int candidate) {
-		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
-			return;
-
-		++m_candidate_stats[candidate].m_ambiguous;
+	__forceinline void RecordResolverMiss(int candidate, std::uint32_t cluster_mask = 0) {
+		ForEachCreditedCandidate(candidate, cluster_mask, [&](int id) { ++m_candidate_stats[id].m_misses; });
 	}
 
-	__forceinline void UndoResolverMiss(int candidate) {
-		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
-			return;
-
-		if (m_candidate_stats[candidate].m_misses > 0)
-			--m_candidate_stats[candidate].m_misses;
+	__forceinline void RecordResolverAmbiguous(int candidate, std::uint32_t cluster_mask = 0) {
+		ForEachCreditedCandidate(candidate, cluster_mask, [&](int id) { ++m_candidate_stats[id].m_ambiguous; });
 	}
 
-	__forceinline void UndoResolverAmbiguous(int candidate) {
-		if (candidate < 0 || candidate >= RESOLVER_CANDIDATE_COUNT)
-			return;
+	__forceinline void UndoResolverMiss(int candidate, std::uint32_t cluster_mask = 0) {
+		ForEachCreditedCandidate(candidate, cluster_mask, [&](int id) {
+			if (m_candidate_stats[id].m_misses > 0)
+				--m_candidate_stats[id].m_misses;
+		});
+	}
 
-		if (m_candidate_stats[candidate].m_ambiguous > 0)
-			--m_candidate_stats[candidate].m_ambiguous;
+	__forceinline void UndoResolverAmbiguous(int candidate, std::uint32_t cluster_mask = 0) {
+		ForEachCreditedCandidate(candidate, cluster_mask, [&](int id) {
+			if (m_candidate_stats[id].m_ambiguous > 0)
+				--m_candidate_stats[id].m_ambiguous;
+		});
 	}
 
 	__forceinline void ResetResolverStats() {

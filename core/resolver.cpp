@@ -1,4 +1,5 @@
 #include "includes.h"
+#include "resolver_scoring.h"
 #include <ctime>
 
 namespace resolver_debug {
@@ -196,6 +197,8 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
 	record->m_resolver_candidate = -1;
 	record->m_resolver_source = -1;
 	record->m_resolver_confidence = 0.f;
+	record->m_resolver_cluster_mask = 0;
+	record->m_resolver_foot_sources = 0;
 
 	// next up mark this record with a resolver mode that will be used.
 	SetMode( record );
@@ -256,8 +259,6 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 
 	std::array<float, RESOLVER_CANDIDATE_COUNT> yaws{};
 	std::array<bool, RESOLVER_CANDIDATE_COUNT> valid{};
-	std::array<float, RESOLVER_CANDIDATE_COUNT> scores{};
-	scores.fill(std::numeric_limits<float>::lowest());
 
 	auto set_candidate = [&](int id, float yaw) {
 		if (id < 0 || id >= RESOLVER_CANDIDATE_COUNT || !std::isfinite(yaw))
@@ -278,11 +279,12 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 		set_candidate(RESOLVER_CANDIDATE_PREVIOUS_EYE, previous->m_network_eye_angles.y);
 	}
 
-	// Server-reported candidate is preferred whenever a fresh applicable sample exists.
-	// The client animstate candidate is only available as its lower-confidence fallback.
+	// Server-reported and client-animstate foot yaw are separate candidates with separate
+	// learned hit rates. Both may be available at once: when they agree they merge into one
+	// cluster and reinforce confidence; when they disagree they compete on evidence.
 	if (record->m_has_spotted_foot_yaw)
 		set_candidate(RESOLVER_CANDIDATE_SPOTTED_FOOTYAW, record->m_spotted_foot_yaw);
-	else if (record->m_has_client_anim_foot_yaw)
+	if (record->m_has_client_anim_foot_yaw)
 		set_candidate(RESOLVER_CANDIDATE_CLIENT_ANIMSTATE, record->m_client_anim_foot_yaw);
 
 	// Air candidates have fixed IDs; they never reuse standing candidate indices.
@@ -323,20 +325,28 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 	for (const auto& stats : data->m_candidate_stats)
 		total_attempts += stats.m_hits + stats.m_misses + stats.m_ambiguous;
 
-	const int rotation = data->m_shots % RESOLVER_CANDIDATE_COUNT;
-	int best_candidate = -1;
-	float best_score = std::numeric_limits<float>::lowest();
+	resolver_score::Input<RESOLVER_CANDIDATE_COUNT> input;
+	input.total_attempts = total_attempts;
+	input.rotation = data->m_shots % RESOLVER_CANDIDATE_COUNT;
+	for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
+		const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
+		input.valid[candidate] = valid[candidate];
+		input.yaw[candidate] = yaws[candidate];
+		input.stats[candidate] = { stats.m_hits, stats.m_misses, stats.m_ambiguous };
+	}
+
+	// Each foot-yaw source is weighted by how well it has actually done against this enemy:
+	// one that keeps missing loses influence automatically, one that works earns a bounded
+	// boost. Server and client sources have separate candidate ids, so they learn separately.
+	const float spotted_reliability = resolver_score::SourceReliability(
+		input.stats[RESOLVER_CANDIDATE_SPOTTED_FOOTYAW]);
+	const float client_reliability = resolver_score::SourceReliability(
+		input.stats[RESOLVER_CANDIDATE_CLIENT_ANIMSTATE]);
 
 	for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
 		if (!valid[candidate])
 			continue;
 
-		const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
-		const unsigned int confirmed = stats.m_hits + stats.m_misses;
-		const unsigned int attempts = confirmed + stats.m_ambiguous;
-		const float hit_rate = (float)(stats.m_hits + 1) / (float)(confirmed + 2);
-		const float explore = 0.35f * std::sqrt(
-			std::log((float)total_attempts + 2.f) / (float)(attempts + 1));
 		float evidence = 0.f;
 
 		if (record->m_has_angle_history && record->m_sim_tick_delta > 0
@@ -356,14 +366,15 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 				evidence += 0.10f;
 		}
 
-		// The independent spotted observation is the primary prior, weighted by recency
-		// and consistency in the per-player history ring.
+		// The independent spotted observation is the primary prior, weighted by recency,
+		// history consistency, and how reliable it has proven against this enemy.
 		if (candidate == RESOLVER_CANDIDATE_SPOTTED_FOOTYAW)
-			evidence += 1.50f * record->m_spotted_foot_yaw_confidence;
+			evidence += 1.50f * record->m_spotted_foot_yaw_confidence * spotted_reliability;
 
-		// Local animstate is intentionally weaker and is never labelled server data.
+		// Local animstate is intentionally weaker: scaled by its own continuity confidence
+		// and by its own learned reliability. It is never labelled as server data.
 		if (candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE)
-			evidence += 0.12f;
+			evidence += 0.30f * record->m_client_anim_foot_yaw_confidence * client_reliability;
 
 		// Preserve each legacy mode's baseline as an explicit prior.
 		if (candidate == RESOLVER_CANDIDATE_CURRENT_LBY && !rapid_eye_yaw
@@ -385,33 +396,34 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			&& std::fabs(math::NormalizedAngle(yaws[candidate] - legacy_yaw)) <= 3.f)
 			evidence += 0.18f;
 
-		const int tie_rank = (candidate - rotation + RESOLVER_CANDIDATE_COUNT)
-			% RESOLVER_CANDIDATE_COUNT;
-		const float tie_break = (float)(RESOLVER_CANDIDATE_COUNT - tie_rank) * 0.0001f;
-		const float score = hit_rate + explore + evidence + tie_break;
-		scores[candidate] = score;
-		if (score > best_score) {
-			best_score = score;
-			best_candidate = candidate;
-		}
+		input.evidence[candidate] = evidence;
 	}
 
-	if (best_candidate < 0)
+	// Cluster near-identical candidates, pick the winning cluster, and compute a normalized
+	// confidence. Pure logic, unit-tested in tests/resolver_scoring_test.cpp.
+	const resolver_score::Result<RESOLVER_CANDIDATE_COUNT> result = resolver_score::Evaluate(input);
+	if (result.best < 0)
 		return;
+
+	const int best_candidate = result.best;
+	const auto& scores = result.score_by_candidate;
+
+	const bool server_in_cluster =
+		((result.cluster_mask >> RESOLVER_CANDIDATE_SPOTTED_FOOTYAW) & 1u) != 0;
+	const bool client_in_cluster =
+		((result.cluster_mask >> RESOLVER_CANDIDATE_CLIENT_ANIMSTATE) & 1u) != 0;
+	const char* foot_src = server_in_cluster
+		? (client_in_cluster ? "SPOT_SERVER+FOOT_CLIENT_ANIM" : "SPOT_SERVER")
+		: (client_in_cluster ? "FOOT_CLIENT_ANIM" : "FOOT_NONE");
 
 	record->m_resolver_candidate = best_candidate;
 	record->m_resolver_source = best_candidate;
-	record->m_eye_angles.y = yaws[best_candidate];
+	record->m_eye_angles.y = result.yaw;
+	record->m_resolver_confidence = result.confidence;
+	record->m_resolver_cluster_mask = result.cluster_mask;
+	record->m_resolver_foot_sources = (server_in_cluster ? 1 : 0) | (client_in_cluster ? 2 : 0);
 
 	const ResolverCandidateStats& picked = data->m_candidate_stats[best_candidate];
-	const unsigned int confirmed = picked.m_hits + picked.m_misses;
-	if (best_candidate == RESOLVER_CANDIDATE_SPOTTED_FOOTYAW)
-		record->m_resolver_confidence = record->m_spotted_foot_yaw_confidence;
-	else if (best_candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE)
-		record->m_resolver_confidence = 0.25f;
-	else
-		record->m_resolver_confidence =
-			(float)(picked.m_hits + 1) / (float)(confirmed + 2);
 
 	if (g_menu.main.aimbot.resolver_file_log.get()) {
 		static const char* names[RESOLVER_CANDIDATE_COUNT] = {
@@ -430,7 +442,13 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 			<< " eye_yaw_rate=" << std::fixed << std::setprecision(1) << eye_yaw_rate
 			<< " rapid_eye_yaw=" << (rapid_eye_yaw ? 1 : 0)
 			<< " raw_flags=" << record->m_flags
-			<< " resolver_flags=" << record->m_resolver_flags;
+			<< " resolver_flags=" << record->m_resolver_flags
+			<< " foot_src=" << foot_src
+			<< " clusters=" << result.cluster_count
+			<< " cluster_size=" << result.cluster_size
+			<< " cluster_mask=0x" << std::hex << result.cluster_mask << std::dec
+			<< " confidence=" << std::setprecision(3) << record->m_resolver_confidence
+			<< " client_conf=" << record->m_client_anim_foot_yaw_confidence;
 		for (int candidate = 0; candidate < RESOLVER_CANDIDATE_COUNT; ++candidate) {
 			const ResolverCandidateStats& stats = data->m_candidate_stats[candidate];
 			details << " | c" << candidate << "=" << names[candidate]
@@ -447,12 +465,13 @@ void Resolver::ApplyAdaptiveCandidates(AimPlayer* data, LagRecord* record, float
 	if (g_menu.main.aimbot.resolver_debug.get()) {
 		g_cl.print(
 			"resolver-adaptive idx=%d mode=%d candidate=%d yaw=%.2f confidence=%.2f "
-			"hits=%u misses=%u ambiguous=%u spotted_age=%.2f spotted_conf=%.2f animstate_fallback=%d\n",
+			"hits=%u misses=%u ambiguous=%u spotted_age=%.2f spotted_conf=%.2f animstate_fallback=%d foot_src=%s cluster=%d\n",
 			data->m_player ? data->m_player->index() : 0, (int)record->m_mode,
 			best_candidate, record->m_eye_angles.y, record->m_resolver_confidence,
 			picked.m_hits, picked.m_misses, picked.m_ambiguous,
 			record->m_spotted_foot_yaw_age, record->m_spotted_foot_yaw_confidence,
-			best_candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE ? 1 : 0);
+			best_candidate == RESOLVER_CANDIDATE_CLIENT_ANIMSTATE ? 1 : 0,
+			foot_src, result.cluster_size);
 	}
 }
 

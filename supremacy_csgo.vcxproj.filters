@@ -243,6 +243,9 @@
     <ClInclude Include="core\resolver.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="core\resolver_scoring.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="core\skins.h">
       <Filter>Header Files</Filter>
     </ClInclude>

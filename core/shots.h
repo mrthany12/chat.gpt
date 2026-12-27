@@ -7,7 +7,8 @@ public:
 		m_resolver_ambiguous_recorded{ false }, m_resolver_hit_recorded{ false },
 		m_resolver_pose_checked{ false }, m_resolver_pose_intersected{ false },
 		m_legacy_miss_advanced{ false },
-		m_resolver_confidence{ 0.f }, m_resolver_spotted_age{ -1.f }, m_resolver_source{ -1 } {}
+		m_resolver_confidence{ 0.f }, m_resolver_spotted_age{ -1.f }, m_resolver_source{ -1 },
+		m_resolver_cluster_mask{ 0 }, m_resolver_foot_sources{ 0 } {}
 
 public:
 	Player*    m_target;
@@ -29,6 +30,9 @@ public:
 	float      m_resolver_confidence;
 	float      m_resolver_spotted_age;
 	int        m_resolver_source;
+	// Candidates that agreed with the fired yaw, and which foot-yaw sources backed it.
+	std::uint32_t m_resolver_cluster_mask;
+	int        m_resolver_foot_sources;
 };
 
 class VisualImpactData_t {

@@ -189,6 +189,7 @@
     <ClInclude Include="sdk\prediction.h" />
     <ClInclude Include="core\render.h" />
     <ClInclude Include="core\resolver.h" />
+    <ClInclude Include="core\resolver_scoring.h" />
     <ClInclude Include="sdk\sdk.h" />
     <ClInclude Include="core\shots.h" />
     <ClInclude Include="core\skins.h" />

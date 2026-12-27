@@ -1,5 +1,14 @@
 #include "includes.h"
 
+// 1: advance a persistent "shadow" animstate with the raw received inputs and read the client
+//    foot yaw from it. The fallback signal is continuous and never contaminated by the
+//    resolver-selected angle pass.
+// 0: legacy behaviour (animstate rewound to its pre-record value every update, fallback read
+//    from that stale state).
+#ifndef RESOLVER_SHADOW_ANIMSTATE
+#define RESOLVER_SHADOW_ANIMSTATE 1
+#endif
+
 Aimbot g_aimbot{ };
 
 void AimPlayer::ClearSpottedFootYawSnapshot(std::uint64_t generation) {
@@ -157,11 +166,16 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 		m_spawn = m_player->m_flSpawnTime();
 	}
 
-	// Capture local client animstate yaw before simulating this historical record.
-	// It is explicitly a low-confidence fallback, not a server-reported foot yaw.
+#if !RESOLVER_SHADOW_ANIMSTATE
+	// Legacy capture: reads the animstate before replaying this record. Because the animstate
+	// is rewound after every record, this value never advances; keep confidence minimal.
 	record->m_has_client_anim_foot_yaw = std::isfinite(state->m_goal_feet_yaw);
-	if (record->m_has_client_anim_foot_yaw)
+	record->m_client_anim_foot_yaw_confidence = 0.f;
+	if (record->m_has_client_anim_foot_yaw) {
 		record->m_client_anim_foot_yaw = math::NormalizedAngle(state->m_goal_feet_yaw);
+		record->m_client_anim_foot_yaw_confidence = 0.1f;
+	}
+#endif
 
 	// backup curtime.
 	float curtime = g_csgo.m_globals->m_curtime;
@@ -325,6 +339,67 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	// ResolveMode must use the same ground state that the animation simulation used.
 	record->m_resolver_flags = m_player->m_fFlags();
 
+#if RESOLVER_SHADOW_ANIMSTATE
+	// Checkpointed animation flow:
+	//   1. 'backup' already holds the raw pre-record animstate, layers and poses.
+	//   2. Advance ONCE with the raw received inputs. The result is the shadow animstate; its
+	//      foot yaw is the client-side fallback observation for this record.
+	//   3. Rewind to the pre-record checkpoint and run the resolver-selected pass from the
+	//      same starting point, so the resolver angle never leaks into the shadow state.
+	//   4. At the end of this function the shadow result (not the resolver pass) is what stays
+	//      in the live animstate, so it advances continuously from record to record.
+	CCSGOPlayerAnimState shadow_after{};
+	{
+		// Raw received eye angles: normalized, pitch clamped, before any resolver mutation.
+		ang_t raw_eye = record->m_network_eye_angles;
+		raw_eye.normalize();
+		math::clamp(raw_eye.x, -90.f, 90.f);
+
+		m_player->m_vecOrigin() = record->m_origin;
+		m_player->m_vecVelocity() = m_player->m_vecAbsVelocity() = record->m_anim_velocity;
+		m_player->m_flLowerBodyYawTarget() = record->m_network_body;
+		m_player->m_iEFlags() &= ~0x1000;
+		m_player->m_angEyeAngles() = raw_eye;
+
+		if (state->m_frame == g_csgo.m_globals->m_frame)
+			state->m_frame -= 1;
+
+		m_player->m_bClientSideAnimation() = true;
+		m_player->UpdateClientSideAnimation();
+		m_player->m_bClientSideAnimation() = false;
+
+		// m_cur_feet_yaw is the interpolated foot yaw that actually orients the hitboxes
+		// (m_goal_feet_yaw is only the target it eases toward).
+		const float foot_yaw = state->m_cur_feet_yaw;
+		record->m_has_client_anim_foot_yaw = std::isfinite(foot_yaw);
+		record->m_client_anim_foot_yaw_confidence = 0.f;
+
+		if (record->m_has_client_anim_foot_yaw) {
+			record->m_client_anim_foot_yaw = math::NormalizedAngle(foot_yaw);
+
+			// Confidence reflects how continuous the shadow animstate's history is for this
+			// enemy. First record of a life, or the first after a dormancy gap, has not
+			// converged and gets very little weight.
+			float continuity = 0.2f;
+			if (m_records.size() >= 2) {
+				const LagRecord* previous = m_records[1].get();
+				if (previous && !previous->dormant() && previous->m_player == m_player
+					&& previous->m_spawn_time == record->m_spawn_time) {
+					const int gap = record->m_sim_tick - previous->m_sim_tick;
+					continuity = (gap > 0 && gap <= 12) ? 1.f : 0.5f;
+				}
+			}
+			record->m_client_anim_foot_yaw_confidence = 0.55f * continuity;
+		}
+
+		// Keep the raw result, then rewind everything the pass touched to the checkpoint.
+		std::memcpy(&shadow_after, state, sizeof(*state));
+		std::memcpy(state, &backup.m_anim_state, sizeof(*state));
+		m_player->SetAnimLayers(backup.m_layers);
+		m_player->SetPoseParameters(backup.m_poses);
+	}
+#endif
+
 	// Either legacy anti-aim correction or the explicit adaptive checkbox enables
 	// resolver processing. This lets "adaptive resolver" work independently.
 	bool fake = !bot && (g_menu.main.aimbot.correct.get()
@@ -385,7 +460,12 @@ void AimPlayer::UpdateAnimations(LagRecord* record) {
 	m_player->m_bClientSideAnimation() = backup.m_client_side_animation;
 
 	// Restore animstate internals after preserving the simulated record's poses and abs angle.
+#if RESOLVER_SHADOW_ANIMSTATE
+	// Leave the raw-input shadow result in place; the resolver-driven pass never persists.
+	std::memcpy(state, &shadow_after, sizeof(*state));
+#else
 	std::memcpy(state, &backup.m_anim_state, sizeof(*state));
+#endif
 
 	// The historical pose snapshot remains in record->m_poses for backtrack bone setup.
 
@@ -609,7 +689,8 @@ void AimPlayer::OnNetUpdate(Player* player) {
 
 			angle_log += tfm::format(
 				"spotted_server_tick=%d spotted_client_tick=%d spotted_gen=%llu "
-				"animstate_yaw=%.2f animstate_valid=%d ring_count=%zu source=%d confidence=%.2f",
+				"animstate_yaw=%.2f animstate_valid=%d ring_count=%zu source=%d confidence=%.2f "
+				"animstate_conf=%.2f foot_sources=%d cluster_mask=0x%x",
 				current->m_spotted_foot_yaw_server_tick,
 				current->m_spotted_foot_yaw_client_tick,
 				(unsigned long long)current->m_spotted_foot_yaw_generation,
@@ -617,7 +698,10 @@ void AimPlayer::OnNetUpdate(Player* player) {
 				current->m_has_client_anim_foot_yaw ? 1 : 0,
 				m_spotted_history_count,
 				current->m_resolver_source,
-				current->m_resolver_confidence
+				current->m_resolver_confidence,
+				current->m_client_anim_foot_yaw_confidence,
+				current->m_resolver_foot_sources,
+				current->m_resolver_cluster_mask
 			);
 
 			resolver_debug::Log(angle_log);

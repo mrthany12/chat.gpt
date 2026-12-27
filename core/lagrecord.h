@@ -107,10 +107,16 @@ public:
 	// Client animstate foot yaw is a low-confidence fallback, not server data.
 	float  m_client_anim_foot_yaw;
 	bool   m_has_client_anim_foot_yaw;
+	// 0..1, decays when the shadow animstate has no continuous history for this enemy.
+	float  m_client_anim_foot_yaw_confidence;
 
 	// Candidate selection provenance, copied into the shot at fire time.
 	float  m_resolver_confidence;
 	int    m_resolver_source;
+	// Every candidate id that agreed with the chosen yaw; outcomes are credited to all of them.
+	std::uint32_t m_resolver_cluster_mask;
+	// Which foot-yaw sources backed the chosen cluster: bit0 = server spotted, bit1 = client animstate.
+	int    m_resolver_foot_sources;
 
 	// Per-simulation-update angle history features, populated by AimPlayer::OnNetUpdate.
 	int    m_sim_tick;
@@ -146,8 +152,11 @@ public:
 		m_has_spotted_foot_yaw{ false },
 		m_client_anim_foot_yaw{ 0.f },
 		m_has_client_anim_foot_yaw{ false },
+		m_client_anim_foot_yaw_confidence{ 0.f },
 		m_resolver_confidence{ 0.f },
 		m_resolver_source{ -1 },
+		m_resolver_cluster_mask{ 0 },
+		m_resolver_foot_sources{ 0 },
 		m_sim_tick{},
 		m_sim_tick_delta{},
 		m_eye_yaw_delta{},
@@ -176,8 +185,11 @@ public:
 		m_has_spotted_foot_yaw{ false },
 		m_client_anim_foot_yaw{ 0.f },
 		m_has_client_anim_foot_yaw{ false },
+		m_client_anim_foot_yaw_confidence{ 0.f },
 		m_resolver_confidence{ 0.f },
 		m_resolver_source{ -1 },
+		m_resolver_cluster_mask{ 0 },
+		m_resolver_foot_sources{ 0 },
 		m_sim_tick{},
 		m_sim_tick_delta{},
 		m_eye_yaw_delta{},

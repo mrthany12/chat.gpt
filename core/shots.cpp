@@ -14,6 +14,8 @@ void Shots::OnShotFire( Player *target, float damage, int bullets, LagRecord *re
 		shot.m_resolver_confidence = (target && record) ? record->m_resolver_confidence : 0.f;
 		shot.m_resolver_spotted_age = (target && record) ? record->m_spotted_foot_yaw_age : -1.f;
 		shot.m_resolver_source = (target && record) ? record->m_resolver_source : -1;
+		shot.m_resolver_cluster_mask = (target && record) ? record->m_resolver_cluster_mask : 0;
+		shot.m_resolver_foot_sources = (target && record) ? record->m_resolver_foot_sources : 0;
 		shot.m_time = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
 		shot.m_lat = g_cl.m_latency;
 		shot.m_damage = damage;
@@ -185,7 +187,7 @@ void Shots::OnImpact( IGameEvent *evt ) {
 	shot->m_resolver_pose_intersected = pose_intersected;
 	if (shot->m_resolver_candidate >= 0 && !shot->m_resolver_ambiguous_recorded
 		&& !shot->m_resolver_hit_recorded) {
-		data->RecordResolverAmbiguous(shot->m_resolver_candidate);
+		data->RecordResolverAmbiguous(shot->m_resolver_candidate, shot->m_resolver_cluster_mask);
 		shot->m_resolver_ambiguous_recorded = true;
 	}
 
@@ -241,10 +243,10 @@ void Shots::Update() {
 			// event grace period has expired.
 			if (shot.m_resolver_candidate >= 0) {
 				if (shot.m_resolver_ambiguous_recorded) {
-					data->UndoResolverAmbiguous(shot.m_resolver_candidate);
+					data->UndoResolverAmbiguous(shot.m_resolver_candidate, shot.m_resolver_cluster_mask);
 					shot.m_resolver_ambiguous_recorded = false;
 				}
-				data->RecordResolverMiss(shot.m_resolver_candidate);
+				data->RecordResolverMiss(shot.m_resolver_candidate, shot.m_resolver_cluster_mask);
 				shot.m_resolver_miss_recorded = true;
 			}
 
@@ -382,16 +384,16 @@ void Shots::OnHurt( IGameEvent *evt ) {
 	if (resolved_shot) {
 		if (resolved_shot->m_resolver_candidate >= 0) {
 			if (resolved_shot->m_resolver_miss_recorded) {
-				data->UndoResolverMiss(resolved_shot->m_resolver_candidate);
+				data->UndoResolverMiss(resolved_shot->m_resolver_candidate, resolved_shot->m_resolver_cluster_mask);
 				resolved_shot->m_resolver_miss_recorded = false;
 			}
 
 			if (resolved_shot->m_resolver_ambiguous_recorded) {
-				data->UndoResolverAmbiguous(resolved_shot->m_resolver_candidate);
+				data->UndoResolverAmbiguous(resolved_shot->m_resolver_candidate, resolved_shot->m_resolver_cluster_mask);
 				resolved_shot->m_resolver_ambiguous_recorded = false;
 			}
 
-			data->RecordResolverHit(resolved_shot->m_resolver_candidate);
+			data->RecordResolverHit(resolved_shot->m_resolver_candidate, resolved_shot->m_resolver_cluster_mask);
 		}
 
 		if (resolved_shot->m_legacy_miss_advanced && resolved_shot->m_record) {
